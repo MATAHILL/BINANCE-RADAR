@@ -791,17 +791,20 @@ function setSound(on) {
 }
 function beep(dir) {
   if (!soundOn || !actx) return;
-  const seq = dir === 'up' ? [[1320, .12], [1320, .12]] : [[480, .17], [480, .17], [480, .17]];
+  /* Bird chirp: pump = 2 chirps, dump = 3 chirps */
+  const n = dir === 'up' ? 2 : 3;
   let t = actx.currentTime + 0.02;
-  for (const [f, d] of seq) {
+  for (let i = 0; i < n; i++) {
     const o = actx.createOscillator(), g = actx.createGain();
-    o.type = 'square'; o.frequency.value = f;
+    o.type = 'sine';
+    o.frequency.setValueAtTime(2500, t);
+    o.frequency.exponentialRampToValueAtTime(3500, t + 0.06);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.exponentialRampToValueAtTime(0.4, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
     o.connect(g); g.connect(actx.destination);
-    o.start(t); o.stop(t + d + 0.02);
-    t += d + 0.08;
+    o.start(t); o.stop(t + 0.09);
+    t += 0.14;
   }
 }
 $('snd').addEventListener('click', () => { setSound(!soundOn); if (soundOn) beep('up'); });
