@@ -33,14 +33,14 @@ button{font:inherit;cursor:pointer}
 @media(max-width:1100px){body{overflow:auto}.grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:none;grid-auto-rows:300px}}
 @media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
 .card,.hot{background:var(--card);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;overflow:hidden;min-height:0}
-.card{opacity:0;transition:opacity .3s,border-color .4s}
+.card{opacity:0;transition:opacity .3s,border-color .4s;border:1px solid rgba(255,255,255,.85)}
 .card.show{opacity:1}
 .card.new{border-color:var(--yel);animation:glow 1.2s ease-in-out 3}
 @keyframes glow{50%{box-shadow:0 0 0 3px rgba(240,185,11,.35)}}
 .ph{visibility:hidden}
 .card.pin,.card.pin.new,.card.pin.lift{border:2px solid #2fe04f;animation:none}
 .card.pin .sym{color:#2fe04f}
-.card.lift{position:fixed;z-index:40;border-color:#3a4552;box-shadow:0 18px 50px rgba(0,0,0,.7);transition:left .15s ease-out,top .15s ease-out,width .15s ease-out,height .15s ease-out}
+.card.lift{position:fixed;z-index:40;border-color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.7);transition:left .15s ease-out,top .15s ease-out,width .15s ease-out,height .15s ease-out}
 </style>
 </head>
 <body>
