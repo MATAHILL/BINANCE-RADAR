@@ -163,6 +163,7 @@ const IST = 19800;
 const A = 2 / 21;           // EMA 20
 const HOT = new Set(['ready','pump','rdump','dump']);
 const DOWN = new Set(['rdump','dump']);
+const LATE = 3;            // % already moved from the start = too late, no signal
 const UP = '#0ecb81', DN = '#f6465d', UPV = 'rgba(14,203,129,.35)', DNV = 'rgba(246,70,93,.35)';
 
 /* =================== helpers =================== */
@@ -253,8 +254,11 @@ function analyse(c, k, oi, f, vr) {
     (dist <= 0 ? 15 : cl(1 - dist / 3, 0, 1) * 15) + cl(1 - (fp - 0.01) / 0.09, 0, 1) * 10);
   const dScore = Math.round(sLiq + sVol + (oiCh > 0 ? sOi : 0) + cl(-mom1h / 8, 0, 1) * 15 +
     (distLow <= 0 ? 15 : cl(1 - distLow / 3, 0, 1) * 15) + cl((fp - 0.01) / 0.09, 0, 1) * 10);
+  const up30 = (last / Math.min(...Lo.slice(n - 6)) - 1) * 100;     // rise from 30-min low
+  const dn30 = (1 - last / Math.max(...H.slice(n - 6))) * 100;     // fall from 30-min high
   let tag, cls;
-  if (c.ch > 25 || mom1h > 12)                                       { tag = 'Already Pumped'; cls = 'late'; }
+  if (c.ch > 25 || mom1h > 6 || up30 > LATE)                         { tag = 'Already Pumped'; cls = 'late'; }
+  else if (mom1h < -6 || dn30 > LATE)                                { tag = 'Already Dumped'; cls = 'late'; }
   else if (mom15 > 1.5 && spike > 2 && C[n - 1] > O[n - 1])          { tag = 'Pumping'; cls = 'pump'; }
   else if (mom15 < -1.5 && spike > 2 && C[n - 1] < O[n - 1])         { tag = 'Dumping'; cls = 'dump'; }
   else if (score >= 55 && dist < 1.5 && spike > 1.3 && mom1h > -1)   { tag = 'Ready to Pump'; cls = 'ready'; }
@@ -662,6 +666,8 @@ const AL = {
   RETRY: 45e3,         // re-check a coin at most every 45 s
   MOVE1: 1.0,          // % move in 60 s that starts a check
   MOVE3: 1.5,          // % move in 3 min that starts a check
+  EARLY_VOL: 3,        // early: last 60 s volume vs a normal minute
+  EARLY_MOVE: 0.3,     // early: only 0.3% move needed when volume surges
   VOLX: 3,             // 1m volume vs average of last 20
   OI: 0.5,             // % open interest rise (new money)
   BOOK: 1.15,          // order book: buyers/sellers within 0.5%
@@ -679,26 +685,30 @@ function onArr(arr) {
     if (slots.some(sl => sl.sym === x.s) || hotSyms.includes(x.s)) tickDirty.add(x.s);
     if (!liquid.has(x.s)) continue;
     const h = hist[x.s] || (hist[x.s] = []);
-    h.push([now, c]);
+    h.push([now, c, +x.q]);
     while (h.length && now - h[0][0] > 200e3) h.shift();
     const a = alerts.get(x.s);
     if (a) { if ((a.dir === 'up' && (c >= a.TP || c <= a.SL)) || (a.dir === 'dn' && (c <= a.TP || c >= a.SL))) endAlert(x.s); continue; }
     if (first || alerts.size >= AL.MAX || checking.size >= 3 || now < (cool[x.s] || 0) || now - (lastTry[x.s] || 0) < AL.RETRY) continue;
-    const ago = ms => { for (const p of h) if (now - p[0] <= ms) return p[1]; return c; };
-    const m1 = (c / ago(60e3) - 1) * 100, m3 = (c / ago(180e3) - 1) * 100;
-    let dir = null;
-    if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
+    const ago = (ms, k) => { for (const p of h) if (now - p[0] <= ms) return p[k]; return h[h.length - 1][k]; };
+    const m1 = (c / ago(60e3, 1) - 1) * 100, m3 = (c / ago(180e3, 1) - 1) * 100;
+    const vol60 = +x.q - ago(60e3, 2), base = +x.q / 1440;            // last 60 s traded vs normal minute
+    const surge = h.length > 50 && base > 0 && vol60 >= AL.EARLY_VOL * base;
+    let dir = null, early = false;
+    if (surge && m1 >= AL.EARLY_MOVE) { dir = 'up'; early = m1 < AL.MOVE1; }
+    else if (surge && m1 <= -AL.EARLY_MOVE) { dir = 'dn'; early = m1 > -AL.MOVE1; }
+    else if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
     else if (m1 <= -AL.MOVE1 || m3 <= -AL.MOVE3) dir = 'dn';
     if (!dir) continue;
     lastTry[x.s] = now; checking.add(x.s);
-    confirmMove(x.s, dir).then(r => { if (r) fireAlert(x.s, dir, r); }).catch(() => {}).finally(() => checking.delete(x.s));
+    confirmMove(x.s, dir, early).then(r => { if (r) fireAlert(x.s, dir, r); }).catch(() => {}).finally(() => checking.delete(x.s));
   }
   updateStats(arr);
   if (tickDirty.size) schedule();
 }
 
 /* every condition must agree, or no alert */
-async function confirmMove(sym, dir) {
+async function confirmMove(sym, dir, early) {
   const [k, oiNow, oiH, dp] = await Promise.all([
     j(`/fapi/v1/klines?symbol=${sym}&interval=1m&limit=62`),
     j(`/fapi/v1/openInterest?symbol=${sym}`),
@@ -719,14 +729,22 @@ async function confirmMove(sym, dir) {
   for (const [p, q] of dp.bids) if (+p >= mid * 0.995) bidN += +p * +q;
   for (const [p, q] of dp.asks) if (+p <= mid * 1.005) askN += +p * +q;
   const up = dir === 'up';
-  const ok = volX >= AL.VOLX && oiCh >= AL.OI &&
-    (up ? price > hi && +cur[4] > +cur[1] && bidN / (askN || 1) >= AL.BOOK
-        : price < lo && +cur[4] < +cur[1] && askN / (bidN || 1) >= AL.BOOK);
+  /* too late? how far it already moved from the start of the move, and how many candles in a row */
+  const last30 = [...closed.slice(n - 30), cur];
+  const start = up ? Math.min(...last30.map(x => +x[3])) : Math.max(...last30.map(x => +x[2]));
+  const moved = up ? (price / start - 1) * 100 : (1 - price / start) * 100;
+  let run = 0;
+  for (let i = n - 1; i >= 0; i--) { const g = +closed[i][4] > +closed[i][1]; if (g === up) run++; else break; }
+  if (moved > LATE || run >= 5) return null;
+  const nearBreak = up ? price >= hi * (early ? 0.995 : 1.0001) : price <= lo * (early ? 1.005 : 0.9999);
+  const ok = volX >= (early ? 2 : AL.VOLX) && oiCh >= AL.OI && nearBreak &&
+    (up ? +cur[4] > +cur[1] && bidN / (askN || 1) >= AL.BOOK
+        : +cur[4] < +cur[1] && askN / (bidN || 1) >= AL.BOOK);
   if (!ok) return null;
   let tr = [];
   for (let i = n - 14; i < n; i++) tr.push(Math.max(+closed[i][2] - +closed[i][3], Math.abs(+closed[i][2] - +closed[i - 1][4]), Math.abs(+closed[i][3] - +closed[i - 1][4])));
   const step = mid * 0.001;
-  return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh};
+  return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh, moved, early};
 }
 
 function fireAlert(sym, dir, r, test) {
@@ -741,7 +759,7 @@ function fireAlert(sym, dir, r, test) {
     const R = SL - E; TP = (r.bid && E - r.bid.p >= R) ? r.bid.p * 1.0005 : E - 2 * R;
   }
   const now = Date.now();
-  alerts.set(sym, {dir, E, TP, SL, until: now + (test ? 15e3 : AL.LIFE), test});
+  alerts.set(sym, {dir, E, TP, SL, until: now + (test ? 15e3 : AL.LIFE), test, early: !!r.early, moved: r.moved || 0});
   if (!test) { cool[sym] = now + AL.COOL; addStat(sym, dir, E); }
   let sl = slots.find(x => x.sym === sym);
   if (sl) showAlertVis(sl);
@@ -761,7 +779,7 @@ function showAlertVis(sl) {
   const q = prec(a.E);
   sl.el.classList.remove('al-up', 'al-dn', 'new');
   sl.el.classList.add(a.dir === 'up' ? 'al-up' : 'al-dn');
-  sl.albEl.innerHTML = `<b>${a.dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}</b><span>E ${fmt(a.E, q)} · TP ${fmt(a.TP, q)} · SL ${fmt(a.SL, q)}</span>`;
+  sl.albEl.innerHTML = `<b>${a.early ? 'EARLY: ' : ''}${a.dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}</b><span>E ${fmt(a.E, q)} · TP ${fmt(a.TP, q)} · SL ${fmt(a.SL, q)}</span><span>Move so far ${a.moved.toFixed(1)}%</span>`;
   if (!sl.aLines) {
     const L = (price, color, title) => sl.candle.createPriceLine({price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title});
     sl.aLines = [L(a.E, '#ffffff', 'Entry'), L(a.TP, UP, 'TP'), L(a.SL, DN, 'SL')];
