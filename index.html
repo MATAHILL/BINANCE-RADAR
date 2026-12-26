@@ -384,9 +384,9 @@ async function load(sl) {
     sl.emaPrev = ema.length > 1 ? ema[ema.length - 2].value : sl.emaLast;
     sl.chart.timeScale().scrollToRealTime();
     if (bars.length) sl.pxEl.textContent = fmt(bars[bars.length - 1].close, sl.p);
-    sl.lastWs = Date.now();
+    sl.lastWs = Date.now(); sl.failed = false;
   } catch (err) {
-    if (tok === sl.tok) sl.ftEl.textContent = 'चार्ट लोड नहीं हुआ, फिर कोशिश होगी…';
+    if (tok === sl.tok) { sl.failed = true; sl.ftEl.textContent = 'चार्ट लोड नहीं हुआ, फिर कोशिश होगी…'; }
   } finally {
     if (tok === sl.tok) { sl.busy = false; sl.el.classList.remove('loading'); }
   }
@@ -599,7 +599,9 @@ async function shuffle() {
 setInterval(async () => {
   const now = Date.now();
   for (const sl of slots) {
-    if (!sl.sym || sl.busy || now - sl.lastWs < 15000) continue;
+    if (!sl.sym || sl.busy) continue;
+    if (sl.failed) { load(sl).then(() => { if (!sl.failed) fetchWall(sl.sym).catch(() => {}); }); continue; }
+    if (now - sl.lastWs < 15000) continue;
     try {
       const sym = sl.sym, tf = sl.tf;
       const k = await j(`/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=2`);
