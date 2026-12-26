@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pump Radar 15</title>
+<style>
+:root{--bg:#0b0e13;--card:#12161d;--line:#1f2630;--ink:#e8ecf1;--mut:#8b97a6;--up:#0ecb81;--dn:#f6465d;--yel:#f0b90b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.35 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* top bar */
+.top{flex:none;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:6px 12px;background:#0f1319;border-bottom:1px solid var(--line)}
+.top h1{font-size:16px;margin:0;font-weight:800}
+.top h1 span{color:var(--yel)}
+.st{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mut);font-size:12px;align-items:center}
+.st b{color:var(--ink);font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--dn);margin-right:5px;vertical-align:middle}
+.dot.on{background:var(--up);box-shadow:0 0 6px var(--up)}
+.sp{flex:1}
+.tb{min-height:32px;padding:0 14px;border-radius:7px;font-weight:800}
+#shuf{border:1px solid var(--yel);background:transparent;color:var(--yel)}
+#rst{border:1px solid #3a4552;background:#1a2029;color:var(--ink)}
+#scan{border:0;background:var(--yel);color:#111}
+.tb:disabled{opacity:.55;cursor:wait}
+#err{display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;padding:10px 14px;border-radius:8px;background:#2a1217;border:1px solid rgba(246,70,93,.5);color:#ffb3bd}
+
+/* grid: 5 x 3 fills the screen, no page scroll */
+.grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:6px;padding:6px}
+@media(max-width:1100px){body{overflow:auto}.grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:none;grid-auto-rows:300px}}
+@media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card,.hot{background:var(--card);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;overflow:hidden;min-height:0}
+.card{opacity:0;transition:opacity .3s,border-color .4s;border:1px solid rgba(255,255,255,.85)}
+.card.show{opacity:1}
+.card.new{border-color:var(--yel);animation:glow 1.2s ease-in-out 3}
+@keyframes glow{50%{box-shadow:0 0 0 3px rgba(240,185,11,.35)}}
+.ph{visibility:hidden}
+.card.pin,.card.pin.new,.card.pin.lift{border:2px solid #2fe04f;animation:none}
+.card.pin .sym{color:#2fe04f}
+.card.lift{position:fixed;z-index:40;border-color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.7);transition:left .15s ease-out,top .15s ease-out,width .15s ease-out,height .15s ease-out}
+/* emergency alerts */
+.card.al-up,.card.pin.al-up,.card.al-up.lift{border:3px solid #23ff6b;animation:gb .7s ease-in-out infinite}
+.card.al-dn,.card.pin.al-dn,.card.al-dn.lift{border:3px solid #ff2d4a;animation:rb .7s ease-in-out infinite,shk 3s infinite}
+@keyframes gb{0%,100%{box-shadow:0 0 16px 3px rgba(35,255,107,.8)}50%{border-color:rgba(35,255,107,.25);box-shadow:none}}
+@keyframes rb{0%,100%{box-shadow:0 0 16px 3px rgba(255,45,74,.85)}50%{border-color:rgba(255,45,74,.25);box-shadow:none}}
+@keyframes shk{0%,13%,100%{transform:none}2%{transform:translateX(-5px)}4%{transform:translateX(5px)}6%{transform:translateX(-4px)}8%{transform:translateX(4px)}10%{transform:translateX(-2px)}12%{transform:translateX(2px)}}
+.alb{display:none;flex-direction:column;gap:2px;padding:3px 7px;border-radius:5px;background:rgba(11,14,19,.92);font-variant-numeric:tabular-nums}
+.alb b{font-size:12px;font-weight:900;animation:bl .7s steps(2,start) infinite}
+.alb span{font-size:11px;color:var(--ink);white-space:nowrap}
+.card.al-up .alb,.card.al-dn .alb{display:flex}
+.card.al-up .alb{border:1px solid #23ff6b}.card.al-up .alb b{color:#23ff6b}
+.card.al-dn .alb{border:1px solid #ff2d4a}.card.al-dn .alb b{color:#ff4d66}
+.card.al-up .plan,.card.al-dn .plan{display:none}
+#snd{border:1px solid #3a4552;background:#1a2029;color:var(--mut)}
+#snd.on{border-color:var(--up);color:var(--up)}
+#ast b{color:var(--ink)}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Pump Radar <span>15</span></h1>
+  <div class="st">
+    <span><i class="dot" id="wsd"></i><span id="wst">Connecting…</span></span>
+    <span>Last scan <b id="last">—</b></span>
+    <span>Next <b id="cd">—</b></span>
+    <span id="ast">Alerts आज <b>0</b></span>
+    <span id="msg"></span>
+  </div>
+  <div class="sp"></div>
+  <span class="st">IST <b id="clock">—</b></span>
+  <button id="snd" class="tb" type="button">Sound Off</button>
+  <button id="rst" class="tb" type="button">Reset Dashboard</button>
+  <button id="shuf" class="tb" type="button">Shuffle</button>
+  <button id="scan" class="tb" type="button">Rescan Now</button>
+</header>
+
+<style>
+.hd{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:4px 6px 3px}
+.sym{font-weight:800;font-size:13.5px}
+.nw{display:none;background:var(--yel);color:#111;font-size:9px;font-weight:800;padding:1px 4px;border-radius:3px}
+.card.new .nw{display:inline-block}
+.tfs{display:flex;gap:2px}
+.tfs button{height:19px;min-width:24px;padding:0 3px;border:1px solid var(--line);background:transparent;color:var(--mut);border-radius:4px;font-size:10.5px;line-height:1}
+.tfs button.on{background:#262f3b;color:var(--ink);border-color:#3a4552}
+.pr{margin-left:auto;display:flex;gap:6px;align-items:baseline;font-variant-numeric:tabular-nums}
+.px{font-weight:700}
+.ch{font-size:11.5px}
+.u{color:var(--up)}.d{color:var(--dn)}
+.box{position:relative;flex:1;min-height:0}
+.card.loading .box::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.04),transparent);animation:sh 1s infinite;pointer-events:none}
+@keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.ov{position:absolute;top:4px;left:5px;z-index:3;pointer-events:none;display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.ov .r1{display:flex;gap:5px;align-items:center}
+.scb{font-weight:800;font-size:12px;padding:1px 6px;border-radius:4px;background:rgba(11,14,19,.85);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.tag{font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.blink{animation:bl 1s steps(2,start) infinite}
+@keyframes bl{50%{opacity:.25}}
+.ready{background:rgba(240,185,11,.2);color:var(--yel)}
+.pump{background:rgba(14,203,129,.22);color:var(--up)}
+.rdump{background:rgba(246,70,93,.16);color:#ff8a98;border:1px solid rgba(246,70,93,.5)}
+.dump{background:rgba(246,70,93,.26);color:var(--dn)}
+.late{background:rgba(255,159,67,.18);color:#ffb067}
+.liq{background:rgba(59,130,246,.2);color:#8fb8ff}
+.watch{background:#1f2630;color:var(--mut)}
+.plan{font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(11,14,19,.85);border:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+.plan:empty{display:none}
+.ft{flex:none;display:flex;flex-wrap:wrap;gap:2px 10px;padding:3px 6px 4px;border-top:1px solid var(--line);color:var(--mut);font-size:11px;font-variant-numeric:tabular-nums}
+.ft b{font-weight:700}
+.ft .g{color:var(--up)}.ft .r{color:var(--dn)}
+
+/* hot list tile */
+.hot{padding:6px 8px}
+.hh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px}
+.hh b{font-size:14px;color:var(--yel)}
+.hh span{font-size:10.5px;color:var(--mut)}
+#hlist{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.hr{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;gap:2px 6px;align-items:center;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);color:var(--ink);padding:4px 2px;border-radius:0}
+.hr:hover,.hr:focus-visible{background:#1a2029;outline:none}
+.hr .n{color:var(--mut);font-size:11px}
+.hr .c{font-weight:800;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hr .p{text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.hr .p small{display:block;font-size:10.5px}
+.hr .pl{grid-column:2 / -1;font-size:10.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.hr .s{font-weight:800;font-size:12px;font-variant-numeric:tabular-nums}
+.empty{color:var(--mut);font-size:12px;padding:10px 2px}
+
+#menu{position:fixed;z-index:70;display:none;min-width:170px;background:#1a2029;border:1px solid #2c3540;border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+#menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);padding:8px 12px;border-radius:5px;font-size:13px}
+#menu button:hover,#menu button:focus-visible{background:#2a3340;outline:none}
+</style>
+<main class="grid" id="grid"></main>
+<div id="err"></div>
+<div id="menu" role="menu">
+  <button type="button" data-a="one" role="menuitem">Reset Chart</button>
+  <button type="button" data-a="all" role="menuitem">Reset All Charts</button>
+  <button type="button" data-a="tup" role="menuitem">Test Alert: Pump</button>
+  <button type="button" data-a="tdn" role="menuitem">Test Alert: Dump</button>
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"
+  onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';s.onload=function(){window.__lwReady&&window.__lwReady()};document.head.appendChild(s)"></script>
+<script>
+{
+/* =================== settings (change here) =================== */
+const API = 'https://fapi.binance.com';
+const WS_URLS = ['wss://fstream.binance.com/ws', 'wss://fstream.binance.com/market/ws'];
+const EXCLUDE = new Set(['XAUUSDT','BTCUSDT','ETHUSDT','SOLUSDT','USDCUSDT','FDUSDUSDT','BTCDOMUSDT']);
+const CH = 14;              // 14 charts + Hot List = 15 tiles
+const HOT_ROWS = 8;         // coins in the Hot List
+const KEEP_RANK = 20;       // a coin stays while it is in the top 20
+const SCAN_MS = 120000;     // auto scan every 2 minutes
+const MIN_QV = 20e6;        // min 24h volume (USDT) — no low-liquidity coins
+const MIN_ATR = 0.15;       // min average 5m candle range (%) — no dead coins
+const WALL_MS = 700;        // order book: one coin every 0.7 s
+const TFS = ['1m','3m','5m','15m','1h','1d'];
+const DEF_TF = '1m';
+const PINS = ['BTCUSDT', 'XAUUSDT'];   // fixed charts 1 and 2: BTC and Gold (never changed by Shuffle / Rescan / Reset)
+const IST = 19800;
+const A = 2 / 21;           // EMA 20
+const HOT = new Set(['ready','pump','rdump','dump']);
+const DOWN = new Set(['rdump','dump']);
+const UP = '#0ecb81', DN = '#f6465d', UPV = 'rgba(14,203,129,.35)', DNV = 'rgba(246,70,93,.35)';
+
+/* =================== helpers =================== */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const cl = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const avg = a => a.reduce((s, v) => s + v, 0) / (a.length || 1);
+const istTime = d => d.toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata', hour12: false});
+const usd = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(0) + 'K' : n.toFixed(0);
+function prec(p) { if (!p) return 4; if (p >= 1000) return 2; if (p >= 1) return 4; return Math.min(10, Math.ceil(-Math.log10(p)) + 3); }
+const fmt = (v, p) => Number(v).toFixed(p);
+const pc = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+function showErr(t) { const e = $('err'); e.textContent = t; e.style.display = t ? 'block' : 'none'; }
+async function j(path) { const r = await fetch(API + path); if (!r.ok) throw new Error(r.status + ' ' + path); return r.json(); }
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({length: n}, async () => {
+    while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = null; } }
+  }));
+  return out;
+}
+
+/* =================== state =================== */
+let info = {};            // scan result per symbol
+const live = {};          // live price + 24h % per symbol (miniTicker)
+const wallsBy = {};       // big buyer / big seller per symbol
+const entries = {};       // fixed entry per hot coin {dir, E}
+let hotSyms = [];
+let pinInfo = {};
+let liquid = new Set();      // coins the emergency engine watches
+
+/* =================== scanner =================== */
+let universe = null, uniAt = 0;
+async function scan() {
+  if (!universe || Date.now() - uniAt > 1800000) {
+    const ei = await j('/fapi/v1/exchangeInfo');
+    universe = new Set(ei.symbols.filter(s => s.contractType === 'PERPETUAL' && s.quoteAsset === 'USDT' && s.status === 'TRADING' && !EXCLUDE.has(s.symbol)).map(s => s.symbol));
+    uniAt = Date.now();
+  }
+  const [tick, prem] = await Promise.all([j('/fapi/v1/ticker/24hr'), j('/fapi/v1/premiumIndex')]);
+  const fund = {}; prem.forEach(p => fund[p.symbol] = +p.lastFundingRate);
+  const t = tick.filter(x => universe.has(x.symbol) && +x.quoteVolume >= MIN_QV)
+    .map(x => ({s: x.symbol, qv: +x.quoteVolume, ch: +x.priceChangePercent}));
+  liquid = new Set([...t.map(x => x.s), ...PINS]);
+  const byVol = [...t].sort((a, b) => b.qv - a.qv);
+  const volRank = {}; byVol.forEach((x, i) => volRank[x.s] = i);
+  const gainers = [...t].sort((a, b) => b.ch - a.ch).slice(0, 20);
+  const losers = [...t].sort((a, b) => a.ch - b.ch).slice(0, 15);
+  const m = new Map(); [...byVol.slice(0, 45), ...gainers, ...losers].forEach(x => m.set(x.s, x));
+  const pinP = Promise.all(PINS.map(ps => {
+    const bt = tick.find(x => x.symbol === ps); if (!bt) return null;
+    return Promise.all([j(`/fapi/v1/klines?symbol=${ps}&interval=5m&limit=48`), j(`/futures/data/openInterestHist?symbol=${ps}&period=5m&limit=13`).catch(() => null)])
+      .then(([k, oi]) => { const r = analyse({s: ps, qv: +bt.quoteVolume, ch: +bt.priceChangePercent}, k, oi, fund[ps] ?? 0, 0); if (r) pinInfo[ps] = r; }).catch(() => {});
+  }));
+  const res = await pool([...m.values()], 8, async c => {
+    const [k, oi] = await Promise.all([
+      j(`/fapi/v1/klines?symbol=${c.s}&interval=5m&limit=48`),
+      j(`/futures/data/openInterestHist?symbol=${c.s}&period=5m&limit=13`).catch(() => null)
+    ]);
+    return analyse(c, k, oi, fund[c.s] ?? 0, volRank[c.s]);
+  });
+  await pinP;
+  return res.filter(r => r && r.atrPct >= MIN_ATR).sort((a, b) => b.rank - a.rank);
+}
+
+function analyse(c, k, oi, f, vr) {
+  if (!k || k.length < 40) return null;
+  k = k.slice(0, -1);                                   // only closed candles
+  const O = k.map(x => +x[1]), H = k.map(x => +x[2]), Lo = k.map(x => +x[3]), C = k.map(x => +x[4]), V = k.map(x => +x[7]);
+  const n = C.length;
+  let tr = [];
+  for (let i = n - 14; i < n; i++) tr.push(Math.max(H[i] - Lo[i], Math.abs(H[i] - C[i - 1]), Math.abs(Lo[i] - C[i - 1])));
+  const atr = avg(tr), last = C[n - 1], atrPct = atr / last * 100;
+  const spike = avg(V.slice(n - 3)) / (avg(V.slice(n - 33, n - 3)) || 1);
+  const mom15 = (C[n - 1] / C[n - 4] - 1) * 100;
+  const mom1h = (C[n - 1] / C[n - 13] - 1) * 100;
+  const prevHigh = Math.max(...H.slice(n - 38, n - 2));
+  const prevLow = Math.min(...Lo.slice(n - 38, n - 2));
+  const dist = (prevHigh - last) / prevHigh * 100;     // <0 breakout
+  const distLow = (last - prevLow) / prevLow * 100;    // <0 breakdown
+  let oiCh = 0;
+  if (oi && oi.length > 1) { const a = +oi[0].sumOpenInterestValue, b = +oi[oi.length - 1].sumOpenInterestValue; if (a > 0) oiCh = (b / a - 1) * 100; }
+  const fp = f * 100;
+  const sLiq = cl((Math.log10(c.qv) - 7.3) / 2.2, 0, 1) * 20;
+  const sVol = cl((spike - 1) / 4, 0, 1) * 25;
+  const sOi = cl(Math.abs(oiCh) / 10, 0, 1) * 15;
+  const score = Math.round(sLiq + sVol + (oiCh > 0 ? sOi : 0) + cl(mom1h / 8, 0, 1) * 15 +
+    (dist <= 0 ? 15 : cl(1 - dist / 3, 0, 1) * 15) + cl(1 - (fp - 0.01) / 0.09, 0, 1) * 10);
+  const dScore = Math.round(sLiq + sVol + (oiCh > 0 ? sOi : 0) + cl(-mom1h / 8, 0, 1) * 15 +
+    (distLow <= 0 ? 15 : cl(1 - distLow / 3, 0, 1) * 15) + cl((fp - 0.01) / 0.09, 0, 1) * 10);
+  let tag, cls;
+  if (c.ch > 25 || mom1h > 12)                                       { tag = 'Already Pumped'; cls = 'late'; }
+  else if (mom15 > 1.5 && spike > 2 && C[n - 1] > O[n - 1])          { tag = 'Pumping'; cls = 'pump'; }
+  else if (mom15 < -1.5 && spike > 2 && C[n - 1] < O[n - 1])         { tag = 'Dumping'; cls = 'dump'; }
+  else if (score >= 55 && dist < 1.5 && spike > 1.3 && mom1h > -1)   { tag = 'Ready to Pump'; cls = 'ready'; }
+  else if (dScore >= 55 && distLow < 1.5 && spike > 1.3 && mom1h < 1){ tag = 'Ready to Dump'; cls = 'rdump'; }
+  else if (vr < 15)                                                  { tag = 'High Liquidity'; cls = 'liq'; }
+  else                                                               { tag = 'Watch'; cls = 'watch'; }
+  const shown = DOWN.has(cls) ? dScore : score;
+  return {...c, score, dScore, shown, tag, cls, rank: cls === 'late' ? score * 0.85 : Math.max(score, HOT.has(cls) ? shown : 0), atr, atrPct, last, spike, mom1h, oiCh, fund: fp};
+}
+
+function choose(ranked) {
+  const top = ranked.map(r => r.s);
+  const keep = new Set([...top.slice(0, KEEP_RANK), ...ranked.filter(r => HOT.has(r.cls)).map(r => r.s)]);
+  const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) ? sl.sym : sl.sym && keep.has(sl.sym) ? sl.sym : null);
+  const used = new Set(next.filter(Boolean));
+  const fresh = top.filter(s => !used.has(s));
+  for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || null;
+  return next;
+}
+
+/* fixed entry per hot coin; TP / SL from big buyer & seller, else from candle range (ATR) */
+function updateEntries(ranked) {
+  const now = new Set();
+  for (const r of ranked) {
+    if (!HOT.has(r.cls)) continue;
+    const dir = DOWN.has(r.cls) ? 'S' : 'L';
+    now.add(r.s);
+    if (!entries[r.s] || entries[r.s].dir !== dir) entries[r.s] = {dir, E: live[r.s]?.c || r.last};
+  }
+  for (const s in entries) if (!now.has(s)) delete entries[s];
+}
+function plan(sym) {
+  const d = info[sym], e = entries[sym];
+  if (!d || !e) return null;
+  const E = e.E, w = wallsBy[sym], risk = Math.max(d.atr * 1.2, E * 0.004);
+  let SL, TP;
+  if (e.dir === 'L') {
+    const b = w && w.bid;
+    SL = (b && b.p < E * 0.998 && E - b.p <= 3 * risk) ? b.p * 0.999 : E - risk;
+    const r = E - SL, s = w && w.ask;
+    TP = (s && s.p - E >= r) ? s.p * 0.9995 : E + 2 * r;
+  } else {
+    const s = w && w.ask;
+    SL = (s && s.p > E * 1.002 && s.p - E <= 3 * risk) ? s.p * 1.001 : E + risk;
+    const r = SL - E, b = w && w.bid;
+    TP = (b && E - b.p >= r) ? b.p * 1.0005 : E - 2 * r;
+  }
+  return {dir: e.dir, E, TP, SL};
+}
+function planText(sym) {
+  const p = plan(sym); if (!p) return '';
+  const q = prec(p.E);
+  return `${p.dir === 'L' ? 'LONG' : 'SHORT'} · E ${fmt(p.E, q)} · TP ${fmt(p.TP, q)} · SL ${fmt(p.SL, q)}`;
+}
+
+/* =================== WebSocket (one connection, batched subscribe) =================== */
+const WS = {
+  sock: null, refs: new Map(), qs: new Set(), qu: new Set(), id: 1, ok: false, urlI: 0, got: false, t: 0,
+  connect() {
+    this.got = false;
+    const s = new WebSocket(WS_URLS[this.urlI % WS_URLS.length]);
+    this.sock = s;
+    s.onopen = () => { this.ok = true; wsState(true); this.qs.clear(); this.qu.clear(); const all = [...this.refs.keys()]; for (let i = 0; i < all.length; i += 200) this.raw('SUBSCRIBE', all.slice(i, i + 200)); };
+    s.onmessage = e => { const m = JSON.parse(e.data); if (Array.isArray(m)) { this.got = true; onArr(m); } else if (m.e) { this.got = true; route(m); } };
+    s.onclose = () => { this.ok = false; wsState(false); if (!this.got) this.urlI++; setTimeout(() => this.connect(), 2000); };
+    s.onerror = () => s.close();
+  },
+  raw(method, params) { if (this.ok && params.length) this.sock.send(JSON.stringify({method, params, id: this.id++})); },
+  flush() {
+    this.t = 0;
+    if (!this.ok) return;
+    const u = [...this.qu].filter(st => !this.refs.has(st)), s = [...this.qs].filter(st => this.refs.has(st));
+    this.qu.clear(); this.qs.clear();
+    this.raw('UNSUBSCRIBE', u); this.raw('SUBSCRIBE', s);
+  },
+  later() { if (!this.t) this.t = setTimeout(() => this.flush(), 300); },
+  sub(st) { const n = this.refs.get(st) || 0; this.refs.set(st, n + 1); if (!n) { this.qu.delete(st); this.qs.add(st); this.later(); } },
+  unsub(st) { const n = this.refs.get(st) || 0; if (!n) return; if (n === 1) { this.refs.delete(st); this.qs.delete(st); this.qu.add(st); this.later(); } else this.refs.set(st, n - 1); }
+};
+function wsState(on) { $('wsd').classList.toggle('on', on); $('wst').textContent = on ? 'Live' : 'Reconnecting…'; }
+const kStream = sl => `${sl.sym.toLowerCase()}@kline_${sl.tf}`;
+const tStream = sym => `${sym.toLowerCase()}@miniTicker`;
+function route(m) {
+  if (m.e === 'kline') { const sl = slots.find(x => x.sym === m.s && x.tf === m.k.i); if (sl) onK(sl, m.k, false); }
+  else if (m.e === '24hrMiniTicker') { const c = +m.c, o = +m.o; live[m.s] = {c, ch: o ? (c / o - 1) * 100 : 0}; tickDirty.add(m.s); schedule(); }
+}
+
+/* =================== tiles =================== */
+const slots = [];
+function buildTiles() {
+  const g = $('grid');
+  g.innerHTML = Array.from({length: CH}, (_, i) => `
+    <article class="card loading" id="c${i}">
+      <div class="hd"><span class="sym">—</span><span class="nw">NEW</span>
+        <span class="tfs">${TFS.map(t => `<button type="button" data-tf="${t}" class="${t === DEF_TF ? 'on' : ''}">${t}</button>`).join('')}</span>
+        <span class="pr"><span class="px">—</span><span class="ch">—</span></span></div>
+      <div class="box"><div class="ov"><div class="alb"></div><div class="r1"><span class="scb">—</span><span class="tag watch">Scanning</span></div><span class="plan"></span></div></div>
+      <div class="ft">—</div>
+    </article>`).join('') + `
+    <section class="hot" aria-label="Hot List">
+      <div class="hh"><b>Hot List</b><span id="hcount">—</span></div>
+      <div id="hlist"><p class="empty">Scan हो रहा है…</p></div>
+    </section>`;
+  for (let i = 0; i < CH; i++) {
+    const el = $('c' + i);
+    const sl = {i, el, sym: null, tf: DEF_TF, tok: 0, chart: null, lastT: 0, emaPrev: 0, emaLast: 0, lastWs: 0, pending: null, p: 4, busy: false,
+      symEl: el.querySelector('.sym'), pxEl: el.querySelector('.px'), chEl: el.querySelector('.ch'),
+      scEl: el.querySelector('.scb'), tagEl: el.querySelector('.tag'), planEl: el.querySelector('.plan'), albEl: el.querySelector('.alb'),
+      ftEl: el.querySelector('.ft'), box: el.querySelector('.box')};
+    el.querySelector('.tfs').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b || !sl.sym || b.dataset.tf === sl.tf) return;
+      el.querySelectorAll('.tfs button').forEach(x => x.classList.toggle('on', x === b));
+      WS.unsub(kStream(sl)); sl.tf = b.dataset.tf; WS.sub(kStream(sl)); load(sl);
+    });
+    slots.push(sl);
+  }
+  $('hlist').addEventListener('click', e => { const b = e.target.closest('.hr'); if (b) hotClick(b.dataset.s); });
+}
+
+function mkChart(sl) {
+  const c = LightweightCharts.createChart(sl.box, {
+    autoSize: true,
+    layout: {background: {type: 'solid', color: 'transparent'}, textColor: '#8b97a6', fontSize: 10},
+    grid: {vertLines: {color: 'rgba(140,150,170,.06)'}, horzLines: {color: 'rgba(140,150,170,.06)'}},
+    rightPriceScale: {borderVisible: false, scaleMargins: {top: .12, bottom: .2}},
+    timeScale: {borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4},
+    crosshair: {mode: 0}
+  });
+  sl.candle = c.addCandlestickSeries({upColor: UP, downColor: DN, borderVisible: false, wickUpColor: UP, wickDownColor: DN});
+  sl.vol = c.addHistogramSeries({priceScaleId: '', priceFormat: {type: 'volume'}, lastValueVisible: false, priceLineVisible: false});
+  sl.vol.priceScale().applyOptions({scaleMargins: {top: .82, bottom: 0}});
+  sl.ema = c.addLineSeries({color: '#f0b90b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+  sl.chart = c;
+}
+
+async function load(sl) {
+  const tok = ++sl.tok; sl.busy = true; sl.pending = null;
+  sl.el.classList.add('loading');
+  try {
+    const k = await j(`/fapi/v1/klines?symbol=${sl.sym}&interval=${sl.tf}&limit=300`);
+    if (tok !== sl.tok) return;
+    const bars = k.map(x => ({time: x[0] / 1000 + IST, open: +x[1], high: +x[2], low: +x[3], close: +x[4]}));
+    const vols = k.map((x, i) => ({time: bars[i].time, value: +x[5], color: +x[4] >= +x[1] ? UPV : DNV}));
+    let e = null;
+    const ema = bars.map(b => { e = e === null ? b.close : b.close * A + e * (1 - A); return {time: b.time, value: e}; });
+    sl.p = prec(bars.length ? bars[bars.length - 1].close : 0);
+    sl.candle.applyOptions({priceFormat: {type: 'price', precision: sl.p, minMove: 1 / 10 ** sl.p}});
+    sl.candle.setData(bars); sl.vol.setData(vols); sl.ema.setData(ema);
+    sl.lastT = bars.length ? bars[bars.length - 1].time : 0;
+    sl.emaLast = ema.length ? ema[ema.length - 1].value : 0;
+    sl.emaPrev = ema.length > 1 ? ema[ema.length - 2].value : sl.emaLast;
+    sl.chart.timeScale().scrollToRealTime();
+    if (bars.length) sl.pxEl.textContent = fmt(bars[bars.length - 1].close, sl.p);
+    sl.lastWs = Date.now(); sl.failed = false;
+  } catch (err) {
+    if (tok === sl.tok) { sl.failed = true; sl.ftEl.textContent = 'चार्ट लोड नहीं हुआ, फिर कोशिश होगी…'; }
+  } finally {
+    if (tok === sl.tok) { sl.busy = false; sl.el.classList.remove('loading'); }
+  }
+}
+
+function onK(sl, k, fromRest) {
+  if (sl.busy) return;
+  const t = k.t / 1000 + IST, c = +k.c;
+  if (t < sl.lastT) return;
+  if (t > sl.lastT) { sl.emaPrev = sl.emaLast; sl.lastT = t; }
+  sl.emaLast = c * A + sl.emaPrev * (1 - A);
+  sl.pending = {bar: {time: t, open: +k.o, high: +k.h, low: +k.l, close: c}, vol: {time: t, value: +k.v, color: c >= +k.o ? UPV : DNV}, ema: {time: t, value: sl.emaLast}};
+  if (!fromRest) sl.lastWs = Date.now();
+  schedule();
+}
+
+/* one paint per frame for everything */
+let raf = 0, hotDirty = false;
+const tickDirty = new Set();
+function schedule() { if (!raf) raf = requestAnimationFrame(flush); }
+function flush() {
+  raf = 0;
+  for (const sl of slots) {
+    const p = sl.pending; if (!p) continue; sl.pending = null;
+    try { sl.candle.update(p.bar); sl.vol.update(p.vol); sl.ema.update(p.ema); } catch (e) {}
+    sl.pxEl.textContent = fmt(p.bar.close, sl.p);
+  }
+  if (tickDirty.size) {
+    for (const sl of slots) if (sl.sym && tickDirty.has(sl.sym)) setChg(sl);
+    if (hotSyms.some(s => tickDirty.has(s))) hotDirty = true;
+    tickDirty.clear();
+  }
+  if (hotDirty) {
+    const now = Date.now();
+    if (now - hotAt >= 1000) { hotDirty = false; hotAt = now; renderHot(); }
+    else if (!hotT) hotT = setTimeout(() => { hotT = 0; schedule(); }, 1000 - (now - hotAt));
+  }
+}
+let hotAt = 0, hotT = 0;
+function setChg(sl) {
+  const L = live[sl.sym], v = L ? L.ch : info[sl.sym]?.ch;
+  if (v === undefined) return;
+  sl.chEl.textContent = pc(v); sl.chEl.className = 'ch ' + (v >= 0 ? 'u' : 'd');
+}
+
+function renderSlot(sl) {
+  const d = info[sl.sym];
+  sl.symEl.textContent = sl.sym.replace(/USDT$/, '');
+  setChg(sl);
+  if (d) {
+    sl.scEl.textContent = d.shown;
+    sl.scEl.className = 'scb ' + (DOWN.has(d.cls) ? 'd' : d.shown >= 60 ? 'u' : '');
+    sl.scEl.title = DOWN.has(d.cls) ? 'Dump score' : 'Pump score';
+    sl.tagEl.textContent = d.tag;
+    sl.tagEl.className = 'tag ' + d.cls + (HOT.has(d.cls) ? ' blink' : '');
+  }
+  sl.planEl.textContent = planText(sl.sym);
+  renderFt(sl);
+}
+function renderFt(sl) {
+  const d = info[sl.sym], w = wallsBy[sl.sym];
+  const vol = d ? `<span>Vol 24h <b>${usd(d.qv)}</b></span>` : '';
+  const wl = w ? `<span><b class="g">Buyer</b> ${fmt(w.bid.p, sl.p)} <b class="g">$${usd(w.bid.n)}</b></span><span><b class="r">Seller</b> ${fmt(w.ask.p, sl.p)} <b class="r">$${usd(w.ask.n)}</b></span>` : '<span>Order book…</span>';
+  sl.ftEl.innerHTML = vol + wl;
+}
+
+function setSym(sl, sym, flash) {
+  clearAlertVis(sl);
+  if (sl.sym) { WS.unsub(kStream(sl)); WS.unsub(tStream(sl.sym)); }
+  if (sl.buyL) { sl.candle.removePriceLine(sl.buyL); sl.buyL = null; }
+  if (sl.sellL) { sl.candle.removePriceLine(sl.sellL); sl.sellL = null; }
+  sl.sym = sym; sl.lastT = 0; sl.lastWs = 0;
+  if (!sl.chart) mkChart(sl);
+  renderSlot(sl);
+  WS.sub(kStream(sl)); WS.sub(tStream(sym));
+  load(sl).then(() => { fetchWall(sym).catch(() => {}); showAlertVis(sl); });
+  sl.el.classList.add('show');
+  if (flash) flashCard(sl);
+}
+function flashCard(sl) { sl.el.classList.remove('new'); void sl.el.offsetWidth; sl.el.classList.add('new'); clearTimeout(sl.ft2); sl.ft2 = setTimeout(() => sl.el.classList.remove('new'), 5000); }
+
+/* =================== big buyer / big seller (order book) =================== */
+function bigWall(side, step) {
+  const m = new Map();
+  for (const [ps, qs] of side) {
+    const p = +ps, n = p * +qs, k = Math.round(p / step);
+    const z = m.get(k) || {n: 0, top: 0, p};
+    z.n += n; if (n > z.top) { z.top = n; z.p = p; }
+    m.set(k, z);
+  }
+  let w = null; for (const z of m.values()) if (!w || z.n > w.n) w = z;
+  return w;
+}
+async function fetchWall(sym) {
+  const d = await j(`/fapi/v1/depth?symbol=${sym}&limit=500`);
+  if (!d.bids.length || !d.asks.length) return;
+  const mid = (+d.bids[0][0] + +d.asks[0][0]) / 2, step = mid * 0.001;
+  wallsBy[sym] = {bid: bigWall(d.bids, step), ask: bigWall(d.asks, step), t: Date.now()};
+  const sl = slots.find(x => x.sym === sym);
+  if (sl && sl.candle) {
+    const w = wallsBy[sym];
+    const line = (key, z, color, name) => {
+      const o = {price: z.p, title: `${name} $${usd(z.n)}`};
+      if (sl[key]) sl[key].applyOptions(o); else sl[key] = sl.candle.createPriceLine({...o, color, lineWidth: 2, lineStyle: 0, axisLabelVisible: true});
+    };
+    line('buyL', w.bid, UP, 'Buyer'); line('sellL', w.ask, DN, 'Seller');
+    sl.planEl.textContent = planText(sym);
+    renderFt(sl);
+  }
+  if (hotSyms.includes(sym)) { hotDirty = true; schedule(); }
+}
+let wallI = 0;
+setInterval(() => {
+  const list = [...new Set([...slots.map(s => s.sym), ...hotSyms].filter(Boolean))];
+  if (!list.length) return;
+  fetchWall(list[wallI++ % list.length]).catch(() => {});
+}, WALL_MS);
+
+/* =================== Hot List =================== */
+function setHot(ranked) {
+  const next = ranked.filter(r => HOT.has(r.cls)).sort((a, b) => b.shown - a.shown).slice(0, HOT_ROWS).map(r => r.s);
+  const was = new Set(hotSyms), now = new Set(next);
+  next.forEach(s => { if (!was.has(s)) WS.sub(tStream(s)); });
+  hotSyms.forEach(s => { if (!now.has(s)) WS.unsub(tStream(s)); });
+  hotSyms = next;
+  renderHot();
+}
+function renderHot() {
+  $('hcount').textContent = hotSyms.length ? `${hotSyms.length} hot coins · click = चार्ट` : 'अभी कोई hot coin नहीं';
+  if (!hotSyms.length) { $('hlist').innerHTML = '<p class="empty">अभी कोई Ready to Pump / Pumping / Ready to Dump / Dumping coin नहीं मिला। अगले scan में फिर देखेगा।</p>'; return; }
+  $('hlist').innerHTML = hotSyms.map((s, i) => {
+    const d = info[s]; if (!d) return '';
+    const L = live[s], px = L ? L.c : d.last, ch = L ? L.ch : d.ch, q = prec(px);
+    return `<button type="button" class="hr" data-s="${s}">
+      <span class="n">${i + 1}</span>
+      <span class="c">${s.replace(/USDT$/, '')} <span class="tag ${d.cls} blink">${d.tag}</span></span>
+      <span class="s ${DOWN.has(d.cls) ? 'd' : 'u'}">${d.shown}</span>
+      <span class="p">${fmt(px, q)}<small class="${ch >= 0 ? 'u' : 'd'}">${pc(ch)}</small></span>
+      <span class="pl">${planText(s)}</span></button>`;
+  }).join('');
+}
+function hotClick(sym) {
+  let sl = slots.find(x => x.sym === sym);
+  if (sl) { flashCard(sl); return; }
+  const free = slots.filter(x => !x.pinned && !alerts.has(x.sym));
+  const cand = free.filter(x => !info[x.sym] || !HOT.has(info[x.sym].cls));
+  sl = (cand.length ? cand : free).reduce((a, b) => ((info[a.sym]?.shown ?? 0) <= (info[b.sym]?.shown ?? 0) ? a : b));
+  setSym(sl, sym, true);
+}
+
+/* =================== cycle / shuffle =================== */
+let busy = false, first = true, nextAt = 0, lastRanked = null, lastScanAt = 0;
+function setBusy(b) { busy = b; $('scan').disabled = b; $('shuf').disabled = b; }
+async function freshScan() {
+  const ranked = await scan();
+  info = Object.fromEntries(ranked.map(r => [r.s, r]));
+  Object.assign(info, pinInfo);
+  updateEntries([...ranked, ...Object.values(pinInfo)]);
+  lastRanked = ranked; lastScanAt = Date.now();
+  $('last').textContent = istTime(new Date());
+  setHot(ranked);
+  return ranked;
+}
+async function applyNext(next) {
+  let changed = 0;
+  for (let i = 0; i < CH; i++) {
+    const sl = slots[i], sym = next[i];
+    if (!sym) continue;
+    if (sl.sym !== sym) { changed++; if (first) await sleep(120); setSym(sl, sym, !first); }
+    else renderSlot(sl);
+  }
+  return changed;
+}
+async function cycle() {
+  if (busy) return;
+  setBusy(true); $('msg').textContent = 'Scanning…';
+  try {
+    const ranked = await freshScan();
+    const changed = await applyNext(choose(ranked));
+    $('msg').textContent = first ? '' : (changed ? `${changed} चार्ट बदले` : 'कोई बदलाव नहीं');
+    showErr(''); first = false;
+  } catch (e) {
+    $('msg').textContent = '';
+    showErr('Binance से data नहीं आ रहा (' + e.message + '). Internet चेक करें, अगला scan अपने आप होगा।');
+  } finally { setBusy(false); nextAt = Date.now() + SCAN_MS; }
+}
+function mix(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const r = Math.floor(Math.random() * (i + 1)); [a[i], a[r]] = [a[r], a[i]]; } return a; }
+async function shuffle() {
+  if (busy || first) return;
+  setBusy(true); $('msg').textContent = 'Shuffling…';
+  try {
+    const ranked = (!lastRanked || Date.now() - lastScanAt > 30000) ? await freshScan() : lastRanked;
+    const shown = new Set(slots.map(s => s.sym));
+    const hot = mix(ranked.filter(r => HOT.has(r.cls)));
+    const good = mix(ranked.filter(r => !HOT.has(r.cls) && r.cls !== 'watch').slice(0, 30));   // liquid, moving coins only
+    const order = [...hot.filter(r => !shown.has(r.s)), ...hot.filter(r => shown.has(r.s)), ...good.filter(r => !shown.has(r.s)), ...good];
+    const pick = [...new Set(order.map(r => r.s))].slice(0, slots.filter(x => !x.pinned && !alerts.has(x.sym)).length);
+    const want = new Set(pick);
+    const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) || want.has(sl.sym) ? sl.sym : null);
+    const used = new Set(next.filter(Boolean));
+    const fresh = pick.filter(s => !used.has(s));
+    for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || slots[i].sym;
+    const changed = await applyNext(next);
+    $('msg').textContent = `${changed} चार्ट shuffle हुए · ${hot.length} hot coins`;
+    showErr('');
+  } catch (e) { showErr('Shuffle के लिए Binance से data नहीं आया (' + e.message + ').'); $('msg').textContent = ''; }
+  finally { setBusy(false); nextAt = Date.now() + SCAN_MS; }
+}
+
+/* backup: if a chart's live stream goes quiet, pull its latest candles */
+setInterval(async () => {
+  const now = Date.now();
+  for (const sl of slots) {
+    if (!sl.sym || sl.busy) continue;
+    if (sl.failed) { load(sl).then(() => { if (!sl.failed) fetchWall(sl.sym).catch(() => {}); }); continue; }
+    if (now - sl.lastWs < 15000) continue;
+    try {
+      const sym = sl.sym, tf = sl.tf;
+      const k = await j(`/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=2`);
+      if (sl.sym !== sym || sl.tf !== tf) continue;
+      k.forEach(x => onK(sl, {t: x[0], o: x[1], h: x[2], l: x[3], c: x[4], v: x[5]}, true));
+    } catch (e) {}
+  }
+}, 5000);
+/* back from a hidden tab: reload charts that missed data */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const now = Date.now();
+  slots.forEach(sl => { if (sl.sym && now - sl.lastWs > 30000) load(sl); });
+});
+
+setInterval(() => {
+  $('clock').textContent = istTime(new Date());
+  alertTick();
+  if (!nextAt) return;
+  const s = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
+  $('cd').textContent = busy ? '…' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if (!busy && Date.now() >= nextAt) cycle();
+}, 1000);
+$('scan').addEventListener('click', cycle);
+$('shuf').addEventListener('click', shuffle);
+
+
+/* =================== EMERGENCY ALERTS =================== */
+const AL = {
+  MAX: 3,              // max emergency charts at once
+  LIFE: 5 * 60e3,      // alert stays 5 minutes
+  COOL: 15 * 60e3,     // same coin again only after 15 minutes
+  RETRY: 45e3,         // re-check a coin at most every 45 s
+  MOVE1: 1.0,          // % move in 60 s that starts a check
+  MOVE3: 1.5,          // % move in 3 min that starts a check
+  VOLX: 3,             // 1m volume vs average of last 20
+  OI: 0.5,             // % open interest rise (new money)
+  BOOK: 1.15,          // order book: buyers/sellers within 0.5%
+  STAT_MOVE: 1.0,      // stats: +1% in alert direction = correct
+  STAT_TIME: 15 * 60e3
+};
+const alerts = new Map(), cool = {}, lastTry = {}, checking = new Set(), hist = {};
+
+/* all-market prices every second */
+function onArr(arr) {
+  const now = Date.now();
+  for (const x of arr) {
+    const c = +x.c, o = +x.o;
+    live[x.s] = {c, ch: o ? (c / o - 1) * 100 : 0};
+    if (slots.some(sl => sl.sym === x.s) || hotSyms.includes(x.s)) tickDirty.add(x.s);
+    if (!liquid.has(x.s)) continue;
+    const h = hist[x.s] || (hist[x.s] = []);
+    h.push([now, c]);
+    while (h.length && now - h[0][0] > 200e3) h.shift();
+    const a = alerts.get(x.s);
+    if (a) { if ((a.dir === 'up' && (c >= a.TP || c <= a.SL)) || (a.dir === 'dn' && (c <= a.TP || c >= a.SL))) endAlert(x.s); continue; }
+    if (first || alerts.size >= AL.MAX || checking.size >= 3 || now < (cool[x.s] || 0) || now - (lastTry[x.s] || 0) < AL.RETRY) continue;
+    const ago = ms => { for (const p of h) if (now - p[0] <= ms) return p[1]; return c; };
+    const m1 = (c / ago(60e3) - 1) * 100, m3 = (c / ago(180e3) - 1) * 100;
+    let dir = null;
+    if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
+    else if (m1 <= -AL.MOVE1 || m3 <= -AL.MOVE3) dir = 'dn';
+    if (!dir) continue;
+    lastTry[x.s] = now; checking.add(x.s);
+    confirmMove(x.s, dir).then(r => { if (r) fireAlert(x.s, dir, r); }).catch(() => {}).finally(() => checking.delete(x.s));
+  }
+  updateStats(arr);
+  if (tickDirty.size) schedule();
+}
+
+/* every condition must agree, or no alert */
+async function confirmMove(sym, dir) {
+  const [k, oiNow, oiH, dp] = await Promise.all([
+    j(`/fapi/v1/klines?symbol=${sym}&interval=1m&limit=62`),
+    j(`/fapi/v1/openInterest?symbol=${sym}`),
+    j(`/futures/data/openInterestHist?symbol=${sym}&period=5m&limit=3`),
+    j(`/fapi/v1/depth?symbol=${sym}&limit=100`)
+  ]);
+  if (!k || k.length < 40 || !dp.bids.length || !dp.asks.length) return null;
+  const cur = k[k.length - 1], closed = k.slice(0, -1), n = closed.length;
+  const qv = x => +x[7];
+  const volX = Math.max(qv(cur), qv(closed[n - 1])) / (avg(closed.slice(n - 21, n - 1).map(qv)) || 1);
+  const ref = closed.slice(Math.max(0, n - 61), n - 1);
+  const hi = Math.max(...ref.map(x => +x[2])), lo = Math.min(...ref.map(x => +x[3]));
+  const price = +cur[4];
+  const oiOld = oiH && oiH.length ? +oiH[0].sumOpenInterest : 0;
+  const oiCh = oiOld ? (+oiNow.openInterest / oiOld - 1) * 100 : 0;
+  const mid = (+dp.bids[0][0] + +dp.asks[0][0]) / 2;
+  let bidN = 0, askN = 0;
+  for (const [p, q] of dp.bids) if (+p >= mid * 0.995) bidN += +p * +q;
+  for (const [p, q] of dp.asks) if (+p <= mid * 1.005) askN += +p * +q;
+  const up = dir === 'up';
+  const ok = volX >= AL.VOLX && oiCh >= AL.OI &&
+    (up ? price > hi && +cur[4] > +cur[1] && bidN / (askN || 1) >= AL.BOOK
+        : price < lo && +cur[4] < +cur[1] && askN / (bidN || 1) >= AL.BOOK);
+  if (!ok) return null;
+  let tr = [];
+  for (let i = n - 14; i < n; i++) tr.push(Math.max(+closed[i][2] - +closed[i][3], Math.abs(+closed[i][2] - +closed[i - 1][4]), Math.abs(+closed[i][3] - +closed[i - 1][4])));
+  const step = mid * 0.001;
+  return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh};
+}
+
+function fireAlert(sym, dir, r, test) {
+  if (alerts.has(sym) || alerts.size >= AL.MAX) return;
+  const E = r.E, risk = Math.max(r.atr * 1.5, E * 0.004);
+  let SL, TP;
+  if (dir === 'up') {
+    SL = (r.bid && r.bid.p < E * 0.998 && E - r.bid.p <= 3 * risk) ? r.bid.p * 0.999 : E - risk;
+    const R = E - SL; TP = (r.ask && r.ask.p - E >= R) ? r.ask.p * 0.9995 : E + 2 * R;
+  } else {
+    SL = (r.ask && r.ask.p > E * 1.002 && r.ask.p - E <= 3 * risk) ? r.ask.p * 1.001 : E + risk;
+    const R = SL - E; TP = (r.bid && E - r.bid.p >= R) ? r.bid.p * 1.0005 : E - 2 * R;
+  }
+  const now = Date.now();
+  alerts.set(sym, {dir, E, TP, SL, until: now + (test ? 15e3 : AL.LIFE), test});
+  if (!test) { cool[sym] = now + AL.COOL; addStat(sym, dir, E); }
+  let sl = slots.find(x => x.sym === sym);
+  if (sl) showAlertVis(sl);
+  else {
+    const free = slots.filter(x => !x.pinned && !alerts.has(x.sym));
+    if (!free.length) return;
+    const cand = free.filter(x => !info[x.sym] || !HOT.has(info[x.sym].cls));
+    sl = (cand.length ? cand : free).reduce((a, b) => ((info[a.sym]?.shown ?? 0) <= (info[b.sym]?.shown ?? 0) ? a : b));
+    setSym(sl, sym, false);
+  }
+  beep(dir);
+  $('msg').textContent = `⚠ ${sym.replace(/USDT$/, '')} ${dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}`;
+}
+
+function showAlertVis(sl) {
+  const a = alerts.get(sl.sym); if (!a || !sl.candle) return;
+  const q = prec(a.E);
+  sl.el.classList.remove('al-up', 'al-dn', 'new');
+  sl.el.classList.add(a.dir === 'up' ? 'al-up' : 'al-dn');
+  sl.albEl.innerHTML = `<b>${a.dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}</b><span>E ${fmt(a.E, q)} · TP ${fmt(a.TP, q)} · SL ${fmt(a.SL, q)}</span>`;
+  if (!sl.aLines) {
+    const L = (price, color, title) => sl.candle.createPriceLine({price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title});
+    sl.aLines = [L(a.E, '#ffffff', 'Entry'), L(a.TP, UP, 'TP'), L(a.SL, DN, 'SL')];
+  }
+}
+function clearAlertVis(sl) {
+  sl.el.classList.remove('al-up', 'al-dn');
+  if (sl.albEl) sl.albEl.innerHTML = '';
+  if (sl.aLines) { sl.aLines.forEach(l => { try { sl.candle.removePriceLine(l); } catch (e) {} }); sl.aLines = null; }
+}
+function endAlert(sym) {
+  alerts.delete(sym);
+  const sl = slots.find(x => x.sym === sym);
+  if (sl) clearAlertVis(sl);
+}
+function alertTick() {
+  const now = Date.now();
+  for (const [s, a] of alerts) if (now >= a.until) endAlert(s);
+}
+
+/* ---- beep ---- */
+let actx = null, soundOn = false, soundWanted = false;
+try { soundWanted = localStorage.getItem('pr_sound') === '1'; } catch (e) {}
+function setSound(on) {
+  soundOn = on;
+  try { localStorage.setItem('pr_sound', on ? '1' : '0'); } catch (e) {}
+  if (on) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { soundOn = false; } }
+  $('snd').classList.toggle('on', soundOn);
+  $('snd').textContent = soundOn ? '🔔 Sound On' : 'Sound Off';
+}
+function beep(dir) {
+  if (!soundOn || !actx) return;
+  if (actx.state !== 'running') { actx.resume().then(() => playCall(dir)).catch(() => {}); return; }
+  playCall(dir);
+}
+function playCall(dir) {
+  /* Myna whistle: pump = once, dump = twice */
+  const call = [[1800, 3600, 0.2, 0.08], [3200, 1600, 0.25, 0.25]];
+  const seq = dir === 'up' ? call : [...call, ...call];
+  let t = actx.currentTime + 0.02;
+  for (const [f0, f1, d, gap] of seq) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.linearRampToValueAtTime(f1, t + d);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.4, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t + d + 0.03);
+    t += d + gap;
+  }
+}
+$('snd').addEventListener('click', () => { setSound(!soundOn); if (soundOn) beep('up'); });
+if (soundWanted) {
+  $('snd').textContent = '🔔 Click to enable';
+  document.addEventListener('pointerdown', function once(e) { document.removeEventListener('pointerdown', once, true); if (e.target.id !== 'snd') setSound(true); }, true);
+}
+
+/* ---- alert stats (today, IST) ---- */
+const today = () => new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Kolkata'});
+let stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
+try { const st = JSON.parse(localStorage.getItem('pr_stats') || 'null'); if (st && st.day === stats.day) stats = st; } catch (e) {}
+function saveStats() { try { localStorage.setItem('pr_stats', JSON.stringify(stats)); } catch (e) {} renderStats(); }
+function renderStats() {
+  const done = stats.win + stats.lose + stats.flat;
+  $('ast').innerHTML = `Alerts आज <b>${stats.n}</b>` + (done ? ` · सही <b>${stats.win}/${done}</b> (${Math.round(stats.win / done * 100)}%)` : '');
+}
+function addStat(sym, dir, E) {
+  if (stats.day !== today()) stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
+  stats.n++; stats.open.push({sym, dir, E, t: Date.now()}); saveStats();
+}
+function updateStats(arr) {
+  if (!stats.open.length) return;
+  const now = Date.now(); let ch = false;
+  const px = {}; for (const x of arr) px[x.s] = +x.c;
+  stats.open = stats.open.filter(r => {
+    const c = px[r.sym];
+    if (c) {
+      const mv = (c / r.E - 1) * 100 * (r.dir === 'up' ? 1 : -1);
+      if (mv >= AL.STAT_MOVE) { stats.win++; ch = true; return false; }
+      if (mv <= -AL.STAT_MOVE) { stats.lose++; ch = true; return false; }
+    }
+    if (now - r.t > AL.STAT_TIME) { stats.flat++; ch = true; return false; }
+    return true;
+  });
+  if (ch) saveStats();
+}
+renderStats();
+
+/* demo alert from the right-click menu: 15 s, not counted in stats */
+function testAlert(sl, dir) {
+  if (!sl || !sl.sym) return;
+  const c = live[sl.sym]?.c || info[sl.sym]?.last; if (!c) return;
+  if (alerts.has(sl.sym)) endAlert(sl.sym);
+  const atr = info[sl.sym]?.atr || c * 0.004;
+  fireAlert(sl.sym, dir, {E: c, atr, bid: null, ask: null}, true);
+  $('msg').textContent = 'Test alert (15 sec)' + (soundOn ? '' : ' · Sound Off है');
+}
+
+/* =================== hover: chart comes forward 40% bigger =================== */
+const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
+let lifted = null, ph = null, hoverT = 0;
+function lift(sl) {
+  if (lifted === sl) return;
+  drop();
+  const el = sl.el, r = el.getBoundingClientRect();
+  const w = Math.min(r.width * 1.4, innerWidth - 16), h = Math.min(r.height * 1.4, innerHeight - 16);
+  const left = cl(r.left - (w - r.width) / 2, 8, innerWidth - w - 8);
+  const top = cl(r.top - (h - r.height) / 2, 8, innerHeight - h - 8);
+  ph = document.createElement('div'); ph.className = 'ph';
+  el.before(ph);
+  Object.assign(el.style, {left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px'});
+  el.classList.add('lift');
+  document.body.appendChild(el);
+  requestAnimationFrame(() => Object.assign(el.style, {left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px'}));
+  lifted = sl;
+}
+function drop() {
+  clearTimeout(hoverT);
+  if (!lifted) return;
+  const el = lifted.el;
+  el.classList.remove('lift');
+  el.style.left = el.style.top = el.style.width = el.style.height = '';
+  if (ph) { ph.replaceWith(el); ph = null; }
+  lifted = null;
+}
+if (canHover) {
+  $('grid').addEventListener('mouseover', e => {
+    const card = e.target.closest('.card'); if (!card || card.classList.contains('lift')) return;
+    const sl = slots[+card.id.slice(1)]; if (!sl || !sl.sym) return;
+    clearTimeout(hoverT); hoverT = setTimeout(() => lift(sl), 120);
+  });
+  $('grid').addEventListener('mouseleave', () => { if (!lifted) clearTimeout(hoverT); });
+  document.body.addEventListener('mouseout', e => {
+    if (!lifted || e.target.closest('.card') !== lifted.el) return;
+    const to = e.relatedTarget;
+    if (to && (lifted.el.contains(to) || menu.contains(to))) return;
+    drop();
+  });
+}
+
+/* =================== right-click reset =================== */
+function resetChart(sl) {
+  if (!sl || !sl.chart) return;
+  sl.chart.priceScale('right').applyOptions({autoScale: true});
+  sl.chart.timeScale().resetTimeScale();
+  sl.chart.timeScale().scrollToRealTime();
+}
+const menu = $('menu'); let menuSlot = null;
+function hideMenu() { menu.style.display = 'none'; menuSlot = null; if (lifted && !lifted.el.matches(':hover')) drop(); }
+/* Reset Dashboard: every chart back to 1m, normal size, normal zoom and scroll */
+function resetDashboard() {
+  hideMenu(); drop();
+  for (const sl of slots) {
+    if (!sl.sym || !sl.chart) continue;
+    sl.el.classList.remove('new');
+    if (sl.tf !== DEF_TF) {
+      WS.unsub(kStream(sl)); sl.tf = DEF_TF; WS.sub(kStream(sl));
+      sl.el.querySelectorAll('.tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === DEF_TF));
+      load(sl).then(() => resetChart(sl));
+    } else resetChart(sl);
+  }
+  $('msg').textContent = 'Dashboard reset';
+}
+$('rst').addEventListener('click', resetDashboard);
+document.addEventListener('contextmenu', e => {
+  const card = e.target.closest('.card'); if (!card) return;
+  e.preventDefault();
+  menuSlot = slots[+card.id.slice(1)];
+  menu.style.display = 'block';
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.querySelector('button').focus();
+});
+menu.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.a === 'all') slots.forEach(resetChart);
+  else if (b.dataset.a === 'tup' || b.dataset.a === 'tdn') testAlert(menuSlot, b.dataset.a === 'tup' ? 'up' : 'dn');
+  else resetChart(menuSlot);
+  hideMenu();
+});
+document.addEventListener('click', e => { if (!menu.contains(e.target)) hideMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); drop(); } });
+addEventListener('resize', () => { hideMenu(); drop(); });
+
+/* =================== start =================== */
+function start() {
+  if (window.__started) return; window.__started = true;
+  buildTiles();
+  WS.connect(); WS.sub('!miniTicker@arr');
+  PINS.forEach((ps, i) => { const b = slots[i]; b.pinned = true; b.el.classList.add('pin'); b.el.title = ps.replace(/USDT$/, '') + ' — fixed chart'; setSym(b, ps, false); });
+  cycle();
+}
+if (window.LightweightCharts) start();
+else { window.__lwReady = start; addEventListener('load', () => { if (window.LightweightCharts) start(); else showErr('Chart library लोड नहीं हुई। Internet चेक करके पेज फिर खोलें।'); }); }
+}
+</script>
+</body>
+</html>
