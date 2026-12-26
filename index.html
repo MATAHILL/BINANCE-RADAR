@@ -23,6 +23,7 @@ button{font:inherit;cursor:pointer}
 .sp{flex:1}
 .tb{min-height:32px;padding:0 14px;border-radius:7px;font-weight:800}
 #shuf{border:1px solid var(--yel);background:transparent;color:var(--yel)}
+#rst{border:1px solid #3a4552;background:#1a2029;color:var(--ink)}
 #scan{border:0;background:var(--yel);color:#111}
 .tb:disabled{opacity:.55;cursor:wait}
 #err{display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;padding:10px 14px;border-radius:8px;background:#2a1217;border:1px solid rgba(246,70,93,.5);color:#ffb3bd}
@@ -52,6 +53,7 @@ button{font:inherit;cursor:pointer}
   </div>
   <div class="sp"></div>
   <span class="st">IST <b id="clock">—</b></span>
+  <button id="rst" class="tb" type="button">Reset Dashboard</button>
   <button id="shuf" class="tb" type="button">Shuffle</button>
   <button id="scan" class="tb" type="button">Rescan Now</button>
 </header>
@@ -664,6 +666,21 @@ function resetChart(sl) {
 }
 const menu = $('menu'); let menuSlot = null;
 function hideMenu() { menu.style.display = 'none'; menuSlot = null; if (lifted && !lifted.el.matches(':hover')) drop(); }
+/* Reset Dashboard: every chart back to 1m, normal size, normal zoom and scroll */
+function resetDashboard() {
+  hideMenu(); drop();
+  for (const sl of slots) {
+    if (!sl.sym || !sl.chart) continue;
+    sl.el.classList.remove('new');
+    if (sl.tf !== DEF_TF) {
+      WS.unsub(kStream(sl)); sl.tf = DEF_TF; WS.sub(kStream(sl));
+      sl.el.querySelectorAll('.tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === DEF_TF));
+      load(sl).then(() => resetChart(sl));
+    } else resetChart(sl);
+  }
+  $('msg').textContent = 'Dashboard reset';
+}
+$('rst').addEventListener('click', resetDashboard);
 document.addEventListener('contextmenu', e => {
   const card = e.target.closest('.card'); if (!card) return;
   e.preventDefault();
