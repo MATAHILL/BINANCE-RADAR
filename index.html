@@ -41,6 +41,22 @@ button{font:inherit;cursor:pointer}
 .card.pin,.card.pin.new,.card.pin.lift{border:2px solid #2fe04f;animation:none}
 .card.pin .sym{color:#2fe04f}
 .card.lift{position:fixed;z-index:40;border-color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.7);transition:left .15s ease-out,top .15s ease-out,width .15s ease-out,height .15s ease-out}
+/* emergency alerts */
+.card.al-up,.card.pin.al-up,.card.al-up.lift{border:3px solid #23ff6b;animation:gb .7s ease-in-out infinite}
+.card.al-dn,.card.pin.al-dn,.card.al-dn.lift{border:3px solid #ff2d4a;animation:rb .7s ease-in-out infinite,shk 3s infinite}
+@keyframes gb{0%,100%{box-shadow:0 0 16px 3px rgba(35,255,107,.8)}50%{border-color:rgba(35,255,107,.25);box-shadow:none}}
+@keyframes rb{0%,100%{box-shadow:0 0 16px 3px rgba(255,45,74,.85)}50%{border-color:rgba(255,45,74,.25);box-shadow:none}}
+@keyframes shk{0%,13%,100%{transform:none}2%{transform:translateX(-5px)}4%{transform:translateX(5px)}6%{transform:translateX(-4px)}8%{transform:translateX(4px)}10%{transform:translateX(-2px)}12%{transform:translateX(2px)}}
+.alb{display:none;flex-direction:column;gap:2px;padding:3px 7px;border-radius:5px;background:rgba(11,14,19,.92);font-variant-numeric:tabular-nums}
+.alb b{font-size:12px;font-weight:900;animation:bl .7s steps(2,start) infinite}
+.alb span{font-size:11px;color:var(--ink);white-space:nowrap}
+.card.al-up .alb,.card.al-dn .alb{display:flex}
+.card.al-up .alb{border:1px solid #23ff6b}.card.al-up .alb b{color:#23ff6b}
+.card.al-dn .alb{border:1px solid #ff2d4a}.card.al-dn .alb b{color:#ff4d66}
+.card.al-up .plan,.card.al-dn .plan{display:none}
+#snd{border:1px solid #3a4552;background:#1a2029;color:var(--mut)}
+#snd.on{border-color:var(--up);color:var(--up)}
+#ast b{color:var(--ink)}
 </style>
 </head>
 <body>
@@ -51,10 +67,12 @@ button{font:inherit;cursor:pointer}
     <span><i class="dot" id="wsd"></i><span id="wst">Connecting…</span></span>
     <span>Last scan <b id="last">—</b></span>
     <span>Next <b id="cd">—</b></span>
+    <span id="ast">Alerts आज <b>0</b></span>
     <span id="msg"></span>
   </div>
   <div class="sp"></div>
   <span class="st">IST <b id="clock">—</b></span>
+  <button id="snd" class="tb" type="button">Sound Off</button>
   <button id="rst" class="tb" type="button">Reset Dashboard</button>
   <button id="shuf" class="tb" type="button">Shuffle</button>
   <button id="scan" class="tb" type="button">Rescan Now</button>
@@ -172,6 +190,7 @@ const wallsBy = {};       // big buyer / big seller per symbol
 const entries = {};       // fixed entry per hot coin {dir, E}
 let hotSyms = [];
 let btcInfo = null;
+let liquid = new Set();      // coins the emergency engine watches
 
 /* =================== scanner =================== */
 let universe = null, uniAt = 0;
@@ -185,6 +204,7 @@ async function scan() {
   const fund = {}; prem.forEach(p => fund[p.symbol] = +p.lastFundingRate);
   const t = tick.filter(x => universe.has(x.symbol) && +x.quoteVolume >= MIN_QV)
     .map(x => ({s: x.symbol, qv: +x.quoteVolume, ch: +x.priceChangePercent}));
+  liquid = new Set([...t.map(x => x.s), PIN]);
   const byVol = [...t].sort((a, b) => b.qv - a.qv);
   const volRank = {}; byVol.forEach((x, i) => volRank[x.s] = i);
   const gainers = [...t].sort((a, b) => b.ch - a.ch).slice(0, 20);
@@ -244,7 +264,7 @@ function analyse(c, k, oi, f, vr) {
 function choose(ranked) {
   const top = ranked.map(r => r.s);
   const keep = new Set([...top.slice(0, KEEP_RANK), ...ranked.filter(r => HOT.has(r.cls)).map(r => r.s)]);
-  const next = slots.map(sl => sl.pinned ? sl.sym : sl.sym && keep.has(sl.sym) ? sl.sym : null);
+  const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) ? sl.sym : sl.sym && keep.has(sl.sym) ? sl.sym : null);
   const used = new Set(next.filter(Boolean));
   const fresh = top.filter(s => !used.has(s));
   for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || null;
@@ -294,7 +314,7 @@ const WS = {
     const s = new WebSocket(WS_URLS[this.urlI % WS_URLS.length]);
     this.sock = s;
     s.onopen = () => { this.ok = true; wsState(true); this.qs.clear(); this.qu.clear(); const all = [...this.refs.keys()]; for (let i = 0; i < all.length; i += 200) this.raw('SUBSCRIBE', all.slice(i, i + 200)); };
-    s.onmessage = e => { const m = JSON.parse(e.data); if (m.e) { this.got = true; route(m); } };
+    s.onmessage = e => { const m = JSON.parse(e.data); if (Array.isArray(m)) { this.got = true; onArr(m); } else if (m.e) { this.got = true; route(m); } };
     s.onclose = () => { this.ok = false; wsState(false); if (!this.got) this.urlI++; setTimeout(() => this.connect(), 2000); };
     s.onerror = () => s.close();
   },
@@ -327,7 +347,7 @@ function buildTiles() {
       <div class="hd"><span class="sym">—</span><span class="nw">NEW</span>
         <span class="tfs">${TFS.map(t => `<button type="button" data-tf="${t}" class="${t === DEF_TF ? 'on' : ''}">${t}</button>`).join('')}</span>
         <span class="pr"><span class="px">—</span><span class="ch">—</span></span></div>
-      <div class="box"><div class="ov"><div class="r1"><span class="scb">—</span><span class="tag watch">Scanning</span></div><span class="plan"></span></div></div>
+      <div class="box"><div class="ov"><div class="alb"></div><div class="r1"><span class="scb">—</span><span class="tag watch">Scanning</span></div><span class="plan"></span></div></div>
       <div class="ft">—</div>
     </article>`).join('') + `
     <section class="hot" aria-label="Hot List">
@@ -338,7 +358,7 @@ function buildTiles() {
     const el = $('c' + i);
     const sl = {i, el, sym: null, tf: DEF_TF, tok: 0, chart: null, lastT: 0, emaPrev: 0, emaLast: 0, lastWs: 0, pending: null, p: 4, busy: false,
       symEl: el.querySelector('.sym'), pxEl: el.querySelector('.px'), chEl: el.querySelector('.ch'),
-      scEl: el.querySelector('.scb'), tagEl: el.querySelector('.tag'), planEl: el.querySelector('.plan'),
+      scEl: el.querySelector('.scb'), tagEl: el.querySelector('.tag'), planEl: el.querySelector('.plan'), albEl: el.querySelector('.alb'),
       ftEl: el.querySelector('.ft'), box: el.querySelector('.box')};
     el.querySelector('.tfs').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b || !sl.sym || b.dataset.tf === sl.tf) return;
@@ -454,6 +474,7 @@ function renderFt(sl) {
 }
 
 function setSym(sl, sym, flash) {
+  clearAlertVis(sl);
   if (sl.sym) { WS.unsub(kStream(sl)); WS.unsub(tStream(sl.sym)); }
   if (sl.buyL) { sl.candle.removePriceLine(sl.buyL); sl.buyL = null; }
   if (sl.sellL) { sl.candle.removePriceLine(sl.sellL); sl.sellL = null; }
@@ -461,7 +482,7 @@ function setSym(sl, sym, flash) {
   if (!sl.chart) mkChart(sl);
   renderSlot(sl);
   WS.sub(kStream(sl)); WS.sub(tStream(sym));
-  load(sl).then(() => fetchWall(sym));
+  load(sl).then(() => { fetchWall(sym).catch(() => {}); showAlertVis(sl); });
   sl.el.classList.add('show');
   if (flash) flashCard(sl);
 }
@@ -530,7 +551,7 @@ function renderHot() {
 function hotClick(sym) {
   let sl = slots.find(x => x.sym === sym);
   if (sl) { flashCard(sl); return; }
-  const free = slots.filter(x => !x.pinned);
+  const free = slots.filter(x => !x.pinned && !alerts.has(x.sym));
   const cand = free.filter(x => !info[x.sym] || !HOT.has(info[x.sym].cls));
   sl = (cand.length ? cand : free).reduce((a, b) => ((info[a.sym]?.shown ?? 0) <= (info[b.sym]?.shown ?? 0) ? a : b));
   setSym(sl, sym, true);
@@ -582,9 +603,9 @@ async function shuffle() {
     const hot = mix(ranked.filter(r => HOT.has(r.cls)));
     const good = mix(ranked.filter(r => !HOT.has(r.cls) && r.cls !== 'watch').slice(0, 30));   // liquid, moving coins only
     const order = [...hot.filter(r => !shown.has(r.s)), ...hot.filter(r => shown.has(r.s)), ...good.filter(r => !shown.has(r.s)), ...good];
-    const pick = [...new Set(order.map(r => r.s))].slice(0, slots.filter(x => !x.pinned).length);
+    const pick = [...new Set(order.map(r => r.s))].slice(0, slots.filter(x => !x.pinned && !alerts.has(x.sym)).length);
     const want = new Set(pick);
-    const next = slots.map(sl => sl.pinned || want.has(sl.sym) ? sl.sym : null);
+    const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) || want.has(sl.sym) ? sl.sym : null);
     const used = new Set(next.filter(Boolean));
     const fresh = pick.filter(s => !used.has(s));
     for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || slots[i].sym;
@@ -619,6 +640,7 @@ document.addEventListener('visibilitychange', () => {
 
 setInterval(() => {
   $('clock').textContent = istTime(new Date());
+  alertTick();
   if (!nextAt) return;
   const s = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
   $('cd').textContent = busy ? '…' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -626,6 +648,198 @@ setInterval(() => {
 }, 1000);
 $('scan').addEventListener('click', cycle);
 $('shuf').addEventListener('click', shuffle);
+
+
+/* =================== EMERGENCY ALERTS =================== */
+const AL = {
+  MAX: 3,              // max emergency charts at once
+  LIFE: 5 * 60e3,      // alert stays 5 minutes
+  COOL: 15 * 60e3,     // same coin again only after 15 minutes
+  RETRY: 45e3,         // re-check a coin at most every 45 s
+  MOVE1: 1.0,          // % move in 60 s that starts a check
+  MOVE3: 1.5,          // % move in 3 min that starts a check
+  VOLX: 3,             // 1m volume vs average of last 20
+  OI: 0.5,             // % open interest rise (new money)
+  BOOK: 1.15,          // order book: buyers/sellers within 0.5%
+  STAT_MOVE: 1.0,      // stats: +1% in alert direction = correct
+  STAT_TIME: 15 * 60e3
+};
+const alerts = new Map(), cool = {}, lastTry = {}, checking = new Set(), hist = {};
+
+/* all-market prices every second */
+function onArr(arr) {
+  const now = Date.now();
+  for (const x of arr) {
+    const c = +x.c, o = +x.o;
+    live[x.s] = {c, ch: o ? (c / o - 1) * 100 : 0};
+    if (slots.some(sl => sl.sym === x.s) || hotSyms.includes(x.s)) tickDirty.add(x.s);
+    if (!liquid.has(x.s)) continue;
+    const h = hist[x.s] || (hist[x.s] = []);
+    h.push([now, c]);
+    while (h.length && now - h[0][0] > 200e3) h.shift();
+    const a = alerts.get(x.s);
+    if (a) { if ((a.dir === 'up' && (c >= a.TP || c <= a.SL)) || (a.dir === 'dn' && (c <= a.TP || c >= a.SL))) endAlert(x.s); continue; }
+    if (first || alerts.size >= AL.MAX || checking.size >= 3 || now < (cool[x.s] || 0) || now - (lastTry[x.s] || 0) < AL.RETRY) continue;
+    const ago = ms => { for (const p of h) if (now - p[0] <= ms) return p[1]; return c; };
+    const m1 = (c / ago(60e3) - 1) * 100, m3 = (c / ago(180e3) - 1) * 100;
+    let dir = null;
+    if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
+    else if (m1 <= -AL.MOVE1 || m3 <= -AL.MOVE3) dir = 'dn';
+    if (!dir) continue;
+    lastTry[x.s] = now; checking.add(x.s);
+    confirmMove(x.s, dir).then(r => { if (r) fireAlert(x.s, dir, r); }).catch(() => {}).finally(() => checking.delete(x.s));
+  }
+  updateStats(arr);
+  if (tickDirty.size) schedule();
+}
+
+/* every condition must agree, or no alert */
+async function confirmMove(sym, dir) {
+  const [k, oiNow, oiH, dp] = await Promise.all([
+    j(`/fapi/v1/klines?symbol=${sym}&interval=1m&limit=62`),
+    j(`/fapi/v1/openInterest?symbol=${sym}`),
+    j(`/futures/data/openInterestHist?symbol=${sym}&period=5m&limit=3`),
+    j(`/fapi/v1/depth?symbol=${sym}&limit=100`)
+  ]);
+  if (!k || k.length < 40 || !dp.bids.length || !dp.asks.length) return null;
+  const cur = k[k.length - 1], closed = k.slice(0, -1), n = closed.length;
+  const qv = x => +x[7];
+  const volX = Math.max(qv(cur), qv(closed[n - 1])) / (avg(closed.slice(n - 21, n - 1).map(qv)) || 1);
+  const ref = closed.slice(Math.max(0, n - 61), n - 1);
+  const hi = Math.max(...ref.map(x => +x[2])), lo = Math.min(...ref.map(x => +x[3]));
+  const price = +cur[4];
+  const oiOld = oiH && oiH.length ? +oiH[0].sumOpenInterest : 0;
+  const oiCh = oiOld ? (+oiNow.openInterest / oiOld - 1) * 100 : 0;
+  const mid = (+dp.bids[0][0] + +dp.asks[0][0]) / 2;
+  let bidN = 0, askN = 0;
+  for (const [p, q] of dp.bids) if (+p >= mid * 0.995) bidN += +p * +q;
+  for (const [p, q] of dp.asks) if (+p <= mid * 1.005) askN += +p * +q;
+  const up = dir === 'up';
+  const ok = volX >= AL.VOLX && oiCh >= AL.OI &&
+    (up ? price > hi && +cur[4] > +cur[1] && bidN / (askN || 1) >= AL.BOOK
+        : price < lo && +cur[4] < +cur[1] && askN / (bidN || 1) >= AL.BOOK);
+  if (!ok) return null;
+  let tr = [];
+  for (let i = n - 14; i < n; i++) tr.push(Math.max(+closed[i][2] - +closed[i][3], Math.abs(+closed[i][2] - +closed[i - 1][4]), Math.abs(+closed[i][3] - +closed[i - 1][4])));
+  const step = mid * 0.001;
+  return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh};
+}
+
+function fireAlert(sym, dir, r) {
+  if (alerts.has(sym) || alerts.size >= AL.MAX) return;
+  const E = r.E, risk = Math.max(r.atr * 1.5, E * 0.004);
+  let SL, TP;
+  if (dir === 'up') {
+    SL = (r.bid && r.bid.p < E * 0.998 && E - r.bid.p <= 3 * risk) ? r.bid.p * 0.999 : E - risk;
+    const R = E - SL; TP = (r.ask && r.ask.p - E >= R) ? r.ask.p * 0.9995 : E + 2 * R;
+  } else {
+    SL = (r.ask && r.ask.p > E * 1.002 && r.ask.p - E <= 3 * risk) ? r.ask.p * 1.001 : E + risk;
+    const R = SL - E; TP = (r.bid && E - r.bid.p >= R) ? r.bid.p * 1.0005 : E - 2 * R;
+  }
+  const now = Date.now();
+  alerts.set(sym, {dir, E, TP, SL, until: now + AL.LIFE});
+  cool[sym] = now + AL.COOL;
+  addStat(sym, dir, E);
+  let sl = slots.find(x => x.sym === sym);
+  if (sl) showAlertVis(sl);
+  else {
+    const free = slots.filter(x => !x.pinned && !alerts.has(x.sym));
+    if (!free.length) return;
+    const cand = free.filter(x => !info[x.sym] || !HOT.has(info[x.sym].cls));
+    sl = (cand.length ? cand : free).reduce((a, b) => ((info[a.sym]?.shown ?? 0) <= (info[b.sym]?.shown ?? 0) ? a : b));
+    setSym(sl, sym, false);
+  }
+  beep(dir);
+  $('msg').textContent = `⚠ ${sym.replace(/USDT$/, '')} ${dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}`;
+}
+
+function showAlertVis(sl) {
+  const a = alerts.get(sl.sym); if (!a || !sl.candle) return;
+  const q = prec(a.E);
+  sl.el.classList.remove('al-up', 'al-dn', 'new');
+  sl.el.classList.add(a.dir === 'up' ? 'al-up' : 'al-dn');
+  sl.albEl.innerHTML = `<b>${a.dir === 'up' ? 'READY TO PUMP' : 'READY TO DUMP'}</b><span>E ${fmt(a.E, q)} · TP ${fmt(a.TP, q)} · SL ${fmt(a.SL, q)}</span>`;
+  if (!sl.aLines) {
+    const L = (price, color, title) => sl.candle.createPriceLine({price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title});
+    sl.aLines = [L(a.E, '#ffffff', 'Entry'), L(a.TP, UP, 'TP'), L(a.SL, DN, 'SL')];
+  }
+}
+function clearAlertVis(sl) {
+  sl.el.classList.remove('al-up', 'al-dn');
+  if (sl.albEl) sl.albEl.innerHTML = '';
+  if (sl.aLines) { sl.aLines.forEach(l => { try { sl.candle.removePriceLine(l); } catch (e) {} }); sl.aLines = null; }
+}
+function endAlert(sym) {
+  alerts.delete(sym);
+  const sl = slots.find(x => x.sym === sym);
+  if (sl) clearAlertVis(sl);
+}
+function alertTick() {
+  const now = Date.now();
+  for (const [s, a] of alerts) if (now >= a.until) endAlert(s);
+}
+
+/* ---- beep ---- */
+let actx = null, soundOn = false, soundWanted = false;
+try { soundWanted = localStorage.getItem('pr_sound') === '1'; } catch (e) {}
+function setSound(on) {
+  soundOn = on;
+  try { localStorage.setItem('pr_sound', on ? '1' : '0'); } catch (e) {}
+  if (on) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { soundOn = false; } }
+  $('snd').classList.toggle('on', soundOn);
+  $('snd').textContent = soundOn ? '🔔 Sound On' : 'Sound Off';
+}
+function beep(dir) {
+  if (!soundOn || !actx) return;
+  const seq = dir === 'up' ? [[1320, .12], [1320, .12]] : [[480, .17], [480, .17], [480, .17]];
+  let t = actx.currentTime + 0.02;
+  for (const [f, d] of seq) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'square'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t + d + 0.02);
+    t += d + 0.08;
+  }
+}
+$('snd').addEventListener('click', () => { setSound(!soundOn); if (soundOn) beep('up'); });
+if (soundWanted) {
+  $('snd').textContent = '🔔 Click to enable';
+  document.addEventListener('pointerdown', function once(e) { document.removeEventListener('pointerdown', once, true); if (e.target.id !== 'snd') setSound(true); }, true);
+}
+
+/* ---- alert stats (today, IST) ---- */
+const today = () => new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Kolkata'});
+let stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
+try { const st = JSON.parse(localStorage.getItem('pr_stats') || 'null'); if (st && st.day === stats.day) stats = st; } catch (e) {}
+function saveStats() { try { localStorage.setItem('pr_stats', JSON.stringify(stats)); } catch (e) {} renderStats(); }
+function renderStats() {
+  const done = stats.win + stats.lose + stats.flat;
+  $('ast').innerHTML = `Alerts आज <b>${stats.n}</b>` + (done ? ` · सही <b>${stats.win}/${done}</b> (${Math.round(stats.win / done * 100)}%)` : '');
+}
+function addStat(sym, dir, E) {
+  if (stats.day !== today()) stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
+  stats.n++; stats.open.push({sym, dir, E, t: Date.now()}); saveStats();
+}
+function updateStats(arr) {
+  if (!stats.open.length) return;
+  const now = Date.now(); let ch = false;
+  const px = {}; for (const x of arr) px[x.s] = +x.c;
+  stats.open = stats.open.filter(r => {
+    const c = px[r.sym];
+    if (c) {
+      const mv = (c / r.E - 1) * 100 * (r.dir === 'up' ? 1 : -1);
+      if (mv >= AL.STAT_MOVE) { stats.win++; ch = true; return false; }
+      if (mv <= -AL.STAT_MOVE) { stats.lose++; ch = true; return false; }
+    }
+    if (now - r.t > AL.STAT_TIME) { stats.flat++; ch = true; return false; }
+    return true;
+  });
+  if (ch) saveStats();
+}
+renderStats();
 
 /* =================== hover: chart comes forward 40% bigger =================== */
 const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -716,7 +930,7 @@ function start() {
   if (window.__started) return; window.__started = true;
   buildTiles();
   const b = slots[0]; b.pinned = true; b.el.classList.add('pin'); b.el.title = 'BTC — fixed chart';
-  WS.connect(); setSym(b, PIN, false); cycle();
+  WS.connect(); WS.sub('!miniTicker@arr'); setSym(b, PIN, false); cycle();
 }
 if (window.LightweightCharts) start();
 else { window.__lwReady = start; addEventListener('load', () => { if (window.LightweightCharts) start(); else showErr('Chart library लोड नहीं हुई। Internet चेक करके पेज फिर खोलें।'); }); }
