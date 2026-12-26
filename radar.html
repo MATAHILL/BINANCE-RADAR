@@ -67,7 +67,7 @@ button{font:inherit;cursor:pointer}
     <span><i class="dot" id="wsd"></i><span id="wst">Connecting…</span></span>
     <span>Last scan <b id="last">—</b></span>
     <span>Next <b id="cd">—</b></span>
-    <span id="ast">Alerts आज <b>0</b></span>
+    <span id="ast">Calls आज <b>0</b></span>
     <span id="msg"></span>
   </div>
   <div class="sp"></div>
@@ -281,14 +281,24 @@ function choose(ranked) {
 
 /* fixed entry per hot coin; TP / SL from big buyer & seller, else from candle range (ATR) */
 function updateEntries(ranked) {
-  const now = new Set();
+  const now = new Set(), fresh = [];
   for (const r of ranked) {
     if (!HOT.has(r.cls)) continue;
     const dir = DOWN.has(r.cls) ? 'S' : 'L';
     now.add(r.s);
-    if (!entries[r.s] || entries[r.s].dir !== dir) entries[r.s] = {dir, E: live[r.s]?.c || r.last};
+    if (!entries[r.s] || entries[r.s].dir !== dir) {
+      entries[r.s] = {dir, E: live[r.s]?.c || r.last};
+      fresh.push(r);
+    }
   }
   for (const s in entries) if (!now.has(s)) delete entries[s];
+  /* every new call with Entry/TP/SL is counted, and beeps (not on the very first scan) */
+  const shownHot = new Set([...ranked.filter(r => HOT.has(r.cls) && !PINS.includes(r.s)).sort((a, b) => b.shown - a.shown).slice(0, HOT_ROWS).map(r => r.s), ...PINS]);
+  const counted = fresh.filter(r => shownHot.has(r.s) && addStat(r.s, entries[r.s].dir === 'L' ? 'up' : 'dn', entries[r.s].E));
+  if (counted.length && !first) {
+    beep(counted.some(r => !DOWN.has(r.cls)) ? 'up' : 'dn');
+    $('msg').textContent = '🔔 New call: ' + counted.slice(0, 3).map(r => `${r.s.replace(/USDT$/, '')} (${r.tag})`).join(', ');
+  }
 }
 function plan(sym) {
   const d = info[sym], e = entries[sym];
@@ -846,11 +856,16 @@ try { const st = JSON.parse(localStorage.getItem('pr_stats') || 'null'); if (st 
 function saveStats() { try { localStorage.setItem('pr_stats', JSON.stringify(stats)); } catch (e) {} renderStats(); }
 function renderStats() {
   const done = stats.win + stats.lose + stats.flat;
-  $('ast').innerHTML = `Alerts आज <b>${stats.n}</b>` + (done ? ` · सही <b>${stats.win}/${done}</b> (${Math.round(stats.win / done * 100)}%)` : '');
+  $('ast').innerHTML = `Calls आज <b>${stats.n}</b>` + (done ? ` · सही <b>${stats.win}/${done}</b> (${Math.round(stats.win / done * 100)}%)` : '');
 }
 function addStat(sym, dir, E) {
-  if (stats.day !== today()) stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
-  stats.n++; stats.open.push({sym, dir, E, t: Date.now()}); saveStats();
+  if (stats.day !== today()) stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: [], last: {}};
+  stats.last = stats.last || {};
+  const now = Date.now(), k = sym + dir;
+  if (now - (stats.last[k] || 0) < AL.COOL) return false;      // same coin, same side: count once per 15 min
+  stats.last[k] = now;
+  stats.n++; stats.open.push({sym, dir, E, t: now}); saveStats();
+  return true;
 }
 function updateStats(arr) {
   if (!stats.open.length) return;
