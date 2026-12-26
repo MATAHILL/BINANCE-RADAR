@@ -146,7 +146,7 @@ button{font:inherit;cursor:pointer}
 /* =================== settings (change here) =================== */
 const API = 'https://fapi.binance.com';
 const WS_URLS = ['wss://fstream.binance.com/ws', 'wss://fstream.binance.com/market/ws'];
-const EXCLUDE = new Set(['BTCUSDT','ETHUSDT','SOLUSDT','USDCUSDT','FDUSDUSDT','BTCDOMUSDT']);
+const EXCLUDE = new Set(['XAUUSDT','BTCUSDT','ETHUSDT','SOLUSDT','USDCUSDT','FDUSDUSDT','BTCDOMUSDT']);
 const CH = 14;              // 14 charts + Hot List = 15 tiles
 const HOT_ROWS = 8;         // coins in the Hot List
 const KEEP_RANK = 20;       // a coin stays while it is in the top 20
@@ -156,7 +156,7 @@ const MIN_ATR = 0.15;       // min average 5m candle range (%) — no dead coins
 const WALL_MS = 700;        // order book: one coin every 0.7 s
 const TFS = ['1m','3m','5m','15m','1h','1d'];
 const DEF_TF = '1m';
-const PIN = 'BTCUSDT';     // first chart, always BTC (never changed by Shuffle / Rescan)
+const PINS = ['BTCUSDT', 'XAUUSDT'];   // fixed charts 1 and 2: BTC and Gold (never changed by Shuffle / Rescan / Reset)
 const IST = 19800;
 const A = 2 / 21;           // EMA 20
 const HOT = new Set(['ready','pump','rdump','dump']);
@@ -189,7 +189,7 @@ const live = {};          // live price + 24h % per symbol (miniTicker)
 const wallsBy = {};       // big buyer / big seller per symbol
 const entries = {};       // fixed entry per hot coin {dir, E}
 let hotSyms = [];
-let btcInfo = null;
+let pinInfo = {};
 let liquid = new Set();      // coins the emergency engine watches
 
 /* =================== scanner =================== */
@@ -204,15 +204,17 @@ async function scan() {
   const fund = {}; prem.forEach(p => fund[p.symbol] = +p.lastFundingRate);
   const t = tick.filter(x => universe.has(x.symbol) && +x.quoteVolume >= MIN_QV)
     .map(x => ({s: x.symbol, qv: +x.quoteVolume, ch: +x.priceChangePercent}));
-  liquid = new Set([...t.map(x => x.s), PIN]);
+  liquid = new Set([...t.map(x => x.s), ...PINS]);
   const byVol = [...t].sort((a, b) => b.qv - a.qv);
   const volRank = {}; byVol.forEach((x, i) => volRank[x.s] = i);
   const gainers = [...t].sort((a, b) => b.ch - a.ch).slice(0, 20);
   const losers = [...t].sort((a, b) => a.ch - b.ch).slice(0, 15);
   const m = new Map(); [...byVol.slice(0, 45), ...gainers, ...losers].forEach(x => m.set(x.s, x));
-  const bt = tick.find(x => x.symbol === PIN);
-  const btcP = bt ? Promise.all([j(`/fapi/v1/klines?symbol=${PIN}&interval=5m&limit=48`), j(`/futures/data/openInterestHist?symbol=${PIN}&period=5m&limit=13`).catch(() => null)])
-    .then(([k, oi]) => { btcInfo = analyse({s: PIN, qv: +bt.quoteVolume, ch: +bt.priceChangePercent}, k, oi, fund[PIN] ?? 0, 0); }).catch(() => {}) : null;
+  const pinP = Promise.all(PINS.map(ps => {
+    const bt = tick.find(x => x.symbol === ps); if (!bt) return null;
+    return Promise.all([j(`/fapi/v1/klines?symbol=${ps}&interval=5m&limit=48`), j(`/futures/data/openInterestHist?symbol=${ps}&period=5m&limit=13`).catch(() => null)])
+      .then(([k, oi]) => { const r = analyse({s: ps, qv: +bt.quoteVolume, ch: +bt.priceChangePercent}, k, oi, fund[ps] ?? 0, 0); if (r) pinInfo[ps] = r; }).catch(() => {});
+  }));
   const res = await pool([...m.values()], 8, async c => {
     const [k, oi] = await Promise.all([
       j(`/fapi/v1/klines?symbol=${c.s}&interval=5m&limit=48`),
@@ -220,7 +222,7 @@ async function scan() {
     ]);
     return analyse(c, k, oi, fund[c.s] ?? 0, volRank[c.s]);
   });
-  await btcP;
+  await pinP;
   return res.filter(r => r && r.atrPct >= MIN_ATR).sort((a, b) => b.rank - a.rank);
 }
 
@@ -563,8 +565,8 @@ function setBusy(b) { busy = b; $('scan').disabled = b; $('shuf').disabled = b; 
 async function freshScan() {
   const ranked = await scan();
   info = Object.fromEntries(ranked.map(r => [r.s, r]));
-  if (btcInfo) info[PIN] = btcInfo;
-  updateEntries(btcInfo ? [...ranked, btcInfo] : ranked);
+  Object.assign(info, pinInfo);
+  updateEntries([...ranked, ...Object.values(pinInfo)]);
   lastRanked = ranked; lastScanAt = Date.now();
   $('last').textContent = istTime(new Date());
   setHot(ranked);
@@ -933,8 +935,9 @@ addEventListener('resize', () => { hideMenu(); drop(); });
 function start() {
   if (window.__started) return; window.__started = true;
   buildTiles();
-  const b = slots[0]; b.pinned = true; b.el.classList.add('pin'); b.el.title = 'BTC — fixed chart';
-  WS.connect(); WS.sub('!miniTicker@arr'); setSym(b, PIN, false); cycle();
+  WS.connect(); WS.sub('!miniTicker@arr');
+  PINS.forEach((ps, i) => { const b = slots[i]; b.pinned = true; b.el.classList.add('pin'); b.el.title = ps.replace(/USDT$/, '') + ' — fixed chart'; setSym(b, ps, false); });
+  cycle();
 }
 if (window.LightweightCharts) start();
 else { window.__lwReady = start; addEventListener('load', () => { if (window.LightweightCharts) start(); else showErr('Chart library लोड नहीं हुई। Internet चेक करके पेज फिर खोलें।'); }); }
