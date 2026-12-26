@@ -55,6 +55,7 @@ button{font:inherit;cursor:pointer}
 .card.al-dn .alb{border:1px solid #ff2d4a}.card.al-dn .alb b{color:#ff4d66}
 .card.al-up .plan,.card.al-dn .plan{display:none}
 #snd{border:1px solid #3a4552;background:#1a2029;color:var(--mut)}
+#stopal{border:0;background:#ff2d4a;color:#fff;animation:bl .8s steps(2,start) infinite}
 #snd.on{border-color:var(--up);color:var(--up)}
 #ast b{color:var(--ink)}
 </style>
@@ -72,6 +73,7 @@ button{font:inherit;cursor:pointer}
   </div>
   <div class="sp"></div>
   <span class="st">IST <b id="clock">—</b></span>
+  <button id="stopal" class="tb" type="button" style="display:none">🔕 Stop Alarm</button>
   <button id="snd" class="tb" type="button">Sound Off</button>
   <button id="rst" class="tb" type="button">Reset Dashboard</button>
   <button id="shuf" class="tb" type="button">Shuffle</button>
@@ -820,30 +822,49 @@ function setSound(on) {
   $('snd').classList.toggle('on', soundOn);
   $('snd').textContent = soundOn ? '🔔 Sound On' : 'Sound Off';
 }
+/* Alarm: keeps ringing like an alarm clock until Stop is pressed or ALARM_SEC passes.
+   All rings are scheduled at once on the audio clock, so they still play when the tab is in the background. */
+const ALARM_SEC = 30;
+let alarmBus = null, alarmHide = 0;
 function beep(dir) {
   if (!soundOn || !actx) return;
-  if (actx.state !== 'running') { actx.resume().then(() => playCall(dir)).catch(() => {}); return; }
-  playCall(dir);
+  const go = () => {
+    stopAlarm(true);
+    alarmBus = actx.createGain(); alarmBus.gain.value = 1; alarmBus.connect(actx.destination);
+    const every = dir === 'up' ? 1.6 : 2.4;
+    let t = actx.currentTime + 0.02;
+    const end = t + ALARM_SEC;
+    while (t < end) { playCall(dir, t, alarmBus); t += every; }
+    $('stopal').style.display = 'inline-block';
+    alarmHide = setTimeout(() => stopAlarm(), ALARM_SEC * 1000 + 500);
+  };
+  if (actx.state !== 'running') actx.resume().then(go).catch(() => {}); else go();
 }
-function playCall(dir) {
+function stopAlarm(keepButton) {
+  clearTimeout(alarmHide);
+  if (alarmBus) { try { alarmBus.gain.setValueAtTime(0, actx.currentTime); alarmBus.disconnect(); } catch (e) {} alarmBus = null; }
+  if (!keepButton) $('stopal').style.display = 'none';
+}
+function playCall(dir, t0, dest) {
   /* Myna whistle: pump = once, dump = twice */
   const call = [[1800, 3600, 0.2, 0.08], [3200, 1600, 0.25, 0.25]];
   const seq = dir === 'up' ? call : [...call, ...call];
-  let t = actx.currentTime + 0.02;
+  let t = t0 ?? actx.currentTime + 0.02;
   for (const [f0, f1, d, gap] of seq) {
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = 'sine';
     o.frequency.setValueAtTime(f0, t);
     o.frequency.linearRampToValueAtTime(f1, t + d);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.4, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.015);
     g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-    o.connect(g); g.connect(actx.destination);
+    o.connect(g); g.connect(dest || actx.destination);
     o.start(t); o.stop(t + d + 0.03);
     t += d + gap;
   }
 }
-$('snd').addEventListener('click', () => { setSound(!soundOn); if (soundOn) beep('up'); });
+$('stopal').addEventListener('click', () => stopAlarm());
+$('snd').addEventListener('click', () => { setSound(!soundOn); if (soundOn) { const go = () => playCall('up'); actx.state !== 'running' ? actx.resume().then(go).catch(() => {}) : go(); } else stopAlarm(); });
 if (soundWanted) {
   $('snd').textContent = '🔔 Click to enable';
   document.addEventListener('pointerdown', function once(e) { document.removeEventListener('pointerdown', once, true); if (e.target.id !== 'snd') setSound(true); }, true);
@@ -978,7 +999,7 @@ menu.addEventListener('click', e => {
   hideMenu();
 });
 document.addEventListener('click', e => { if (!menu.contains(e.target)) hideMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); drop(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); drop(); stopAlarm(); } });
 addEventListener('resize', () => { hideMenu(); drop(); });
 
 /* =================== start =================== */
