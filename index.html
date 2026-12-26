@@ -137,6 +137,8 @@ button{font:inherit;cursor:pointer}
 <div id="menu" role="menu">
   <button type="button" data-a="one" role="menuitem">Reset Chart</button>
   <button type="button" data-a="all" role="menuitem">Reset All Charts</button>
+  <button type="button" data-a="tup" role="menuitem">Test Alert: Pump</button>
+  <button type="button" data-a="tdn" role="menuitem">Test Alert: Dump</button>
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"
@@ -727,7 +729,7 @@ async function confirmMove(sym, dir) {
   return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh};
 }
 
-function fireAlert(sym, dir, r) {
+function fireAlert(sym, dir, r, test) {
   if (alerts.has(sym) || alerts.size >= AL.MAX) return;
   const E = r.E, risk = Math.max(r.atr * 1.5, E * 0.004);
   let SL, TP;
@@ -739,9 +741,8 @@ function fireAlert(sym, dir, r) {
     const R = SL - E; TP = (r.bid && E - r.bid.p >= R) ? r.bid.p * 1.0005 : E - 2 * R;
   }
   const now = Date.now();
-  alerts.set(sym, {dir, E, TP, SL, until: now + AL.LIFE});
-  cool[sym] = now + AL.COOL;
-  addStat(sym, dir, E);
+  alerts.set(sym, {dir, E, TP, SL, until: now + (test ? 15e3 : AL.LIFE), test});
+  if (!test) { cool[sym] = now + AL.COOL; addStat(sym, dir, E); }
   let sl = slots.find(x => x.sym === sym);
   if (sl) showAlertVis(sl);
   else {
@@ -793,6 +794,10 @@ function setSound(on) {
 }
 function beep(dir) {
   if (!soundOn || !actx) return;
+  if (actx.state !== 'running') { actx.resume().then(() => playCall(dir)).catch(() => {}); return; }
+  playCall(dir);
+}
+function playCall(dir) {
   /* Myna whistle: pump = once, dump = twice */
   const call = [[1800, 3600, 0.2, 0.08], [3200, 1600, 0.25, 0.25]];
   const seq = dir === 'up' ? call : [...call, ...call];
@@ -846,6 +851,16 @@ function updateStats(arr) {
   if (ch) saveStats();
 }
 renderStats();
+
+/* demo alert from the right-click menu: 15 s, not counted in stats */
+function testAlert(sl, dir) {
+  if (!sl || !sl.sym) return;
+  const c = live[sl.sym]?.c || info[sl.sym]?.last; if (!c) return;
+  if (alerts.has(sl.sym)) endAlert(sl.sym);
+  const atr = info[sl.sym]?.atr || c * 0.004;
+  fireAlert(sl.sym, dir, {E: c, atr, bid: null, ask: null}, true);
+  $('msg').textContent = 'Test alert (15 sec)' + (soundOn ? '' : ' · Sound Off है');
+}
 
 /* =================== hover: chart comes forward 40% bigger =================== */
 const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -924,7 +939,9 @@ document.addEventListener('contextmenu', e => {
 });
 menu.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.a === 'all') slots.forEach(resetChart); else resetChart(menuSlot);
+  if (b.dataset.a === 'all') slots.forEach(resetChart);
+  else if (b.dataset.a === 'tup' || b.dataset.a === 'tdn') testAlert(menuSlot, b.dataset.a === 'tup' ? 'up' : 'dn');
+  else resetChart(menuSlot);
   hideMenu();
 });
 document.addEventListener('click', e => { if (!menu.contains(e.target)) hideMenu(); });
