@@ -41,12 +41,21 @@ button{font:inherit;cursor:pointer}
 .card.pin,.card.pin.new,.card.pin.lift{border:2px solid #2fe04f;animation:none}
 .card.pin .sym{color:#2fe04f}
 .card.lift{position:fixed;z-index:40;border-color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.7);transition:left .15s ease-out,top .15s ease-out,width .15s ease-out,height .15s ease-out}
+/* new Hot List call (the one that rings): same blinking border, the chart's own plan text stays */
+.card.hc-up,.card.pin.hc-up,.card.hc-up.lift{border:3px solid #23ff6b;animation:gb .7s ease-in-out infinite}
+.card.hc-dn,.card.pin.hc-dn,.card.hc-dn.lift{border:3px solid #ff2d4a;animation:rb .7s ease-in-out infinite,shk 3s infinite}
 /* emergency alerts */
 .card.al-up,.card.pin.al-up,.card.al-up.lift{border:3px solid #23ff6b;animation:gb .7s ease-in-out infinite}
 .card.al-dn,.card.pin.al-dn,.card.al-dn.lift{border:3px solid #ff2d4a;animation:rb .7s ease-in-out infinite,shk 3s infinite}
 @keyframes gb{0%,100%{box-shadow:0 0 16px 3px rgba(35,255,107,.8)}50%{border-color:rgba(35,255,107,.25);box-shadow:none}}
 @keyframes rb{0%,100%{box-shadow:0 0 16px 3px rgba(255,45,74,.85)}50%{border-color:rgba(255,45,74,.25);box-shadow:none}}
 @keyframes shk{0%,13%,100%{transform:none}2%{transform:translateX(-5px)}4%{transform:translateX(5px)}6%{transform:translateX(-4px)}8%{transform:translateX(4px)}10%{transform:translateX(-2px)}12%{transform:translateX(2px)}}
+.card.hc-up:not(.lift),.card.hc-dn:not(.lift),.card.al-up:not(.lift),.card.al-dn:not(.lift){z-index:3}
+/* the alert border must blink even when Windows "Animation effects" is off (border only, no shake) */
+@media (prefers-reduced-motion:reduce){
+.card.hc-up,.card.al-up{animation:gb 1s ease-in-out infinite!important}
+.card.hc-dn,.card.al-dn{animation:rb 1s ease-in-out infinite!important}
+}
 .alb{display:none;flex-direction:column;gap:2px;padding:3px 7px;border-radius:5px;background:rgba(11,14,19,.92);font-variant-numeric:tabular-nums}
 .alb b{font-size:12px;font-weight:900;animation:bl .7s steps(2,start) infinite}
 .alb span{font-size:11px;color:var(--ink);white-space:nowrap}
@@ -271,6 +280,18 @@ function analyse(c, k, oi, f, vr) {
   return {...c, score, dScore, shown, tag, cls, rank: cls === 'late' ? score * 0.85 : Math.max(score, HOT.has(cls) ? shown : 0), atr, atrPct, last, spike, mom1h, oiCh, fund: fp};
 }
 
+/* coins whose border blinks because of a new Hot List call: sym -> {dir, until} */
+const glow = new Map();
+function showGlow(sl) {
+  const g = glow.get(sl.sym);
+  sl.el.classList.toggle('hc-up', !!g && g.dir === 'up');
+  sl.el.classList.toggle('hc-dn', !!g && g.dir === 'dn');
+}
+function glowTick() {
+  const now = Date.now();
+  for (const [s, g] of glow) if (now >= g.until) { glow.delete(s); slots.forEach(showGlow); }
+}
+
 function choose(ranked) {
   const top = ranked.map(r => r.s);
   const keep = new Set([...top.slice(0, KEEP_RANK), ...ranked.filter(r => HOT.has(r.cls)).map(r => r.s)]);
@@ -278,6 +299,13 @@ function choose(ranked) {
   const used = new Set(next.filter(Boolean));
   const fresh = top.filter(s => !used.has(s));
   for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || null;
+  /* a coin that just rang must be on a chart, or its border cannot be seen */
+  for (const s of glow.keys()) {
+    if (next.includes(s)) continue;
+    let w = -1;
+    next.forEach((x, i) => { if (!slots[i].pinned && !alerts.has(x) && !glow.has(x) && (w < 0 || (info[x]?.shown ?? 0) < (info[next[w]]?.shown ?? 0))) w = i; });
+    if (w >= 0) next[w] = s;
+  }
   return next;
 }
 
@@ -297,6 +325,9 @@ function updateEntries(ranked) {
   /* every new call with Entry/TP/SL is counted, and beeps (not on the very first scan) */
   const shownHot = new Set([...ranked.filter(r => HOT.has(r.cls) && !PINS.includes(r.s)).sort((a, b) => b.shown - a.shown).slice(0, HOT_ROWS).map(r => r.s), ...PINS]);
   const counted = fresh.filter(r => shownHot.has(r.s) && addStat(r.s, entries[r.s].dir === 'L' ? 'up' : 'dn', entries[r.s].E));
+  for (const [s, g] of glow) if (!entries[s] || (entries[s].dir === 'L') !== (g.dir === 'up')) glow.delete(s);
+  if (!first) for (const r of counted) glow.set(r.s, {dir: DOWN.has(r.cls) ? 'dn' : 'up', until: Date.now() + AL.LIFE});
+  slots.forEach(showGlow);
   if (counted.length && !first) {
     beep(counted.some(r => !DOWN.has(r.cls)) ? 'up' : 'dn');
     $('msg').textContent = '🔔 New call: ' + counted.slice(0, 3).map(r => `${r.s.replace(/USDT$/, '')} (${r.tag})`).join(', ');
@@ -501,6 +532,7 @@ function setSym(sl, sym, flash) {
   sl.sym = sym; sl.lastT = 0; sl.lastWs = 0;
   if (!sl.chart) mkChart(sl);
   renderSlot(sl);
+  showGlow(sl); showAlertVis(sl);          // at once, not only after the candles have loaded
   WS.sub(kStream(sl)); WS.sub(tStream(sym));
   load(sl).then(() => { fetchWall(sym).catch(() => {}); showAlertVis(sl); });
   sl.el.classList.add('show');
@@ -625,7 +657,7 @@ async function shuffle() {
     const order = [...hot.filter(r => !shown.has(r.s)), ...hot.filter(r => shown.has(r.s)), ...good.filter(r => !shown.has(r.s)), ...good];
     const pick = [...new Set(order.map(r => r.s))].slice(0, slots.filter(x => !x.pinned && !alerts.has(x.sym)).length);
     const want = new Set(pick);
-    const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) || want.has(sl.sym) ? sl.sym : null);
+    const next = slots.map(sl => sl.pinned || alerts.has(sl.sym) || glow.has(sl.sym) || want.has(sl.sym) ? sl.sym : null);
     const used = new Set(next.filter(Boolean));
     const fresh = pick.filter(s => !used.has(s));
     for (let i = 0; i < CH; i++) if (!next[i]) next[i] = fresh.shift() || slots[i].sym;
@@ -660,7 +692,7 @@ document.addEventListener('visibilitychange', () => {
 
 setInterval(() => {
   $('clock').textContent = istTime(new Date());
-  alertTick();
+  alertTick(); glowTick();
   if (!nextAt) return;
   const s = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
   $('cd').textContent = busy ? '…' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
