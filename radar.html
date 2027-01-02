@@ -84,6 +84,7 @@ button{font:inherit;cursor:pointer}
   <span class="st">IST <b id="clock">—</b></span>
   <button id="stopal" class="tb" type="button" style="display:none">🔕 Stop Alarm</button>
   <button id="snd" class="tb" type="button">Sound Off</button>
+  <button id="rec" class="tb" type="button" style="display:none" onclick="window.open('calls')">Record</button>
   <button id="rst" class="tb" type="button">Reset Dashboard</button>
   <button id="shuf" class="tb" type="button">Shuffle</button>
   <button id="scan" class="tb" type="button">Rescan Now</button>
@@ -156,6 +157,7 @@ button{font:inherit;cursor:pointer}
   onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';s.onload=function(){window.__lwReady&&window.__lwReady()};document.head.appendChild(s)"></script>
 <script>
 {
+//<rules> shared with server.js (same formula runs on the server)
 /* =================== settings (change here) =================== */
 const API = 'https://fapi.binance.com';
 const WS_URLS = ['wss://fstream.binance.com/ws', 'wss://fstream.binance.com/market/ws'];
@@ -196,6 +198,7 @@ async function pool(items, n, fn) {
   }));
   return out;
 }
+//</rules>
 
 /* =================== state =================== */
 let info = {};            // scan result per symbol
@@ -207,8 +210,10 @@ let pinInfo = {};
 let liquid = new Set();      // coins the emergency engine watches
 
 /* =================== scanner =================== */
+//<rules> shared with server.js (same formula runs on the server)
 let universe = null, uniAt = 0;
 async function scan() {
+  if (SRV) return srvScan();
   if (!universe || Date.now() - uniAt > 1800000) {
     const ei = await j('/fapi/v1/exchangeInfo');
     universe = new Set(ei.symbols.filter(s => s.contractType === 'PERPETUAL' && s.quoteAsset === 'USDT' && s.status === 'TRADING' && !EXCLUDE.has(s.symbol)).map(s => s.symbol));
@@ -267,6 +272,7 @@ function analyse(c, k, oi, f, vr) {
     (distLow <= 0 ? 15 : cl(1 - distLow / 3, 0, 1) * 15) + cl((fp - 0.01) / 0.09, 0, 1) * 10);
   const up30 = (last / Math.min(...Lo.slice(n - 6)) - 1) * 100;     // rise from 30-min low
   const dn30 = (1 - last / Math.max(...H.slice(n - 6))) * 100;     // fall from 30-min high
+  const up4h = (last / Math.min(...Lo) - 1) * 100, dn4h = (1 - last / Math.max(...H)) * 100;   // only recorded, not part of the rule
   let tag, cls;
   if (c.ch > 25 || mom1h > 6 || up30 > LATE)                         { tag = 'Already Pumped'; cls = 'late'; }
   else if (mom1h < -6 || dn30 > LATE)                                { tag = 'Already Dumped'; cls = 'late'; }
@@ -277,8 +283,9 @@ function analyse(c, k, oi, f, vr) {
   else if (vr < 15)                                                  { tag = 'High Liquidity'; cls = 'liq'; }
   else                                                               { tag = 'Watch'; cls = 'watch'; }
   const shown = DOWN.has(cls) ? dScore : score;
-  return {...c, score, dScore, shown, tag, cls, rank: cls === 'late' ? score * 0.85 : Math.max(score, HOT.has(cls) ? shown : 0), atr, atrPct, last, spike, mom1h, oiCh, fund: fp};
+  return {...c, score, dScore, shown, tag, cls, rank: cls === 'late' ? score * 0.85 : Math.max(score, HOT.has(cls) ? shown : 0), atr, atrPct, last, spike, mom1h, oiCh, fund: fp, up4h, dn4h};
 }
+//</rules>
 
 /* coins whose border blinks because of a new Hot List call: sym -> {dir, until} */
 const glow = new Map();
@@ -309,8 +316,56 @@ function choose(ranked) {
   return next;
 }
 
+/* =================== server mode (only when this page is served by server.js) ===================
+   The server scans 24 hours and keeps the record; this page shows the server's calls.
+   Anywhere else (/api/state missing) the page scans by itself as before. */
+let SRV = false, srv = null, srvSeen = 0, srvFail = 0;
+async function srvGet() {
+  const r = await fetch('api/state?t=' + Date.now(), {cache: 'no-store'});
+  if (!r.ok) throw new Error('server ' + r.status);
+  const d = await r.json();
+  if (!Array.isArray(d.ranked)) throw new Error('server');
+  return d;
+}
+async function srvInit() {
+  try { srv = await srvGet(); SRV = true; srvSeen = srv.lastId; $('rec').style.display = ''; renderStats(); } catch (e) {}
+}
+async function srvScan() {
+  srv = await srvGet();
+  if (!srv.ranked.length) throw new Error(srv.err || 'server scan शुरू हो रहा है');
+  pinInfo = srv.pinInfo; liquid = new Set(srv.liquid);
+  return srv.ranked;
+}
+function srvEntries() {
+  for (const s in entries) if (!srv.entries[s]) delete entries[s];
+  Object.assign(entries, srv.entries);
+  for (const [s, g] of glow) if (!entries[s] || (entries[s].dir === 'L') !== (g.dir === 'up')) glow.delete(s);
+  slots.forEach(showGlow);
+}
+/* every 3 s: new calls ring at once, a new server scan redraws the page */
+async function srvPoll() {
+  if (!SRV || first || busy) return;
+  const at = srv.scanAt;
+  try { srv = await srvGet(); } catch (e) { if (++srvFail === 5) showErr('Radar server से data नहीं आ रहा (' + e.message + ')'); return; }
+  if (srvFail >= 5) showErr('');
+  srvFail = 0;
+  const fresh = srv.calls.filter(c => c.id > srvSeen && Date.now() - c.t < AL.LIFE);
+  srvSeen = Math.max(srvSeen, srv.lastId);
+  for (const c of fresh) if (c.kind === 'alert') fireAlert(c.sym, c.dir, c.r);
+  const hot = fresh.filter(c => c.kind === 'hot');
+  for (const c of hot) glow.set(c.sym, {dir: c.dir, until: c.t + AL.LIFE});
+  if (srv.scanAt !== at) await cycle();
+  renderStats();
+  if (hot.length) {
+    slots.forEach(showGlow);
+    beep(hot.some(c => c.dir === 'up') ? 'up' : 'dn');
+    $('msg').textContent = '🔔 New call: ' + hot.slice(0, 3).map(c => `${c.sym.replace(/USDT$/, '')} (${c.tag})`).join(', ');
+  }
+}
+
 /* fixed entry per hot coin; TP / SL from big buyer & seller, else from candle range (ATR) */
 function updateEntries(ranked) {
+  if (SRV) return srvEntries();
   const now = new Set(), fresh = [];
   for (const r of ranked) {
     if (!HOT.has(r.cls)) continue;
@@ -541,6 +596,7 @@ function setSym(sl, sym, flash) {
 function flashCard(sl) { sl.el.classList.remove('new'); void sl.el.offsetWidth; sl.el.classList.add('new'); clearTimeout(sl.ft2); sl.ft2 = setTimeout(() => sl.el.classList.remove('new'), 5000); }
 
 /* =================== big buyer / big seller (order book) =================== */
+//<rules> shared with server.js (same formula runs on the server)
 function bigWall(side, step) {
   const m = new Map();
   for (const [ps, qs] of side) {
@@ -552,6 +608,7 @@ function bigWall(side, step) {
   let w = null; for (const z of m.values()) if (!w || z.n > w.n) w = z;
   return w;
 }
+//</rules>
 async function fetchWall(sym) {
   const d = await j(`/fapi/v1/depth?symbol=${sym}&limit=500`);
   if (!d.bids.length || !d.asks.length) return;
@@ -643,7 +700,7 @@ async function cycle() {
   } catch (e) {
     $('msg').textContent = '';
     showErr('Binance से data नहीं आ रहा (' + e.message + '). Internet चेक करें, अगला scan अपने आप होगा।');
-  } finally { setBusy(false); nextAt = Date.now() + SCAN_MS; }
+  } finally { setBusy(false); nextAt = SRV && srv.nextAt > Date.now() ? srv.nextAt : Date.now() + (SRV && first ? 15000 : SCAN_MS); }
 }
 function mix(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const r = Math.floor(Math.random() * (i + 1)); [a[i], a[r]] = [a[r], a[i]]; } return a; }
 async function shuffle() {
@@ -696,13 +753,14 @@ setInterval(() => {
   if (!nextAt) return;
   const s = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
   $('cd').textContent = busy ? '…' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  if (!busy && Date.now() >= nextAt) cycle();
+  if (!busy && Date.now() >= nextAt) { if (SRV && !first) nextAt = Date.now() + 15000; else cycle(); }
 }, 1000);
 $('scan').addEventListener('click', cycle);
 $('shuf').addEventListener('click', shuffle);
 
 
 /* =================== EMERGENCY ALERTS =================== */
+//<rules> shared with server.js (same formula runs on the server)
 const AL = {
   MAX: 3,              // max emergency charts at once
   LIFE: 5 * 60e3,      // alert stays 5 minutes
@@ -718,6 +776,21 @@ const AL = {
   STAT_MOVE: 1.0,      // stats: +1% in alert direction = correct
   STAT_TIME: 15 * 60e3
 };
+/* live prices of one coin h = [[time, price, 24h volume], …] -> does a move start here? */
+function detect(h, x, now) {
+  const c = +x.c;
+  const ago = (ms, k) => { for (const p of h) if (now - p[0] <= ms) return p[k]; return h[h.length - 1][k]; };
+  const m1 = (c / ago(60e3, 1) - 1) * 100, m3 = (c / ago(180e3, 1) - 1) * 100;
+  const vol60 = +x.q - ago(60e3, 2), base = +x.q / 1440;            // last 60 s traded vs normal minute
+  const surge = h.length > 50 && base > 0 && vol60 >= AL.EARLY_VOL * base;
+  let dir = null, early = false;
+  if (surge && m1 >= AL.EARLY_MOVE) { dir = 'up'; early = m1 < AL.MOVE1; }
+  else if (surge && m1 <= -AL.EARLY_MOVE) { dir = 'dn'; early = m1 > -AL.MOVE1; }
+  else if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
+  else if (m1 <= -AL.MOVE1 || m3 <= -AL.MOVE3) dir = 'dn';
+  return dir && {dir, early};
+}
+//</rules>
 const alerts = new Map(), cool = {}, lastTry = {}, checking = new Set(), hist = {};
 
 /* all-market prices every second */
@@ -733,17 +806,10 @@ function onArr(arr) {
     while (h.length && now - h[0][0] > 200e3) h.shift();
     const a = alerts.get(x.s);
     if (a) { if ((a.dir === 'up' && (c >= a.TP || c <= a.SL)) || (a.dir === 'dn' && (c <= a.TP || c >= a.SL))) endAlert(x.s); continue; }
-    if (first || alerts.size >= AL.MAX || checking.size >= 3 || now < (cool[x.s] || 0) || now - (lastTry[x.s] || 0) < AL.RETRY) continue;
-    const ago = (ms, k) => { for (const p of h) if (now - p[0] <= ms) return p[k]; return h[h.length - 1][k]; };
-    const m1 = (c / ago(60e3, 1) - 1) * 100, m3 = (c / ago(180e3, 1) - 1) * 100;
-    const vol60 = +x.q - ago(60e3, 2), base = +x.q / 1440;            // last 60 s traded vs normal minute
-    const surge = h.length > 50 && base > 0 && vol60 >= AL.EARLY_VOL * base;
-    let dir = null, early = false;
-    if (surge && m1 >= AL.EARLY_MOVE) { dir = 'up'; early = m1 < AL.MOVE1; }
-    else if (surge && m1 <= -AL.EARLY_MOVE) { dir = 'dn'; early = m1 > -AL.MOVE1; }
-    else if (m1 >= AL.MOVE1 || m3 >= AL.MOVE3) dir = 'up';
-    else if (m1 <= -AL.MOVE1 || m3 <= -AL.MOVE3) dir = 'dn';
-    if (!dir) continue;
+    if (SRV || first || alerts.size >= AL.MAX || checking.size >= 3 || now < (cool[x.s] || 0) || now - (lastTry[x.s] || 0) < AL.RETRY) continue;
+    const d = detect(h, x, now);
+    if (!d) continue;
+    const {dir, early} = d;
     lastTry[x.s] = now; checking.add(x.s);
     confirmMove(x.s, dir, early).then(r => { if (r) fireAlert(x.s, dir, r); }).catch(() => {}).finally(() => checking.delete(x.s));
   }
@@ -751,6 +817,7 @@ function onArr(arr) {
   if (tickDirty.size) schedule();
 }
 
+//<rules> shared with server.js (same formula runs on the server)
 /* every condition must agree, or no alert */
 async function confirmMove(sym, dir, early) {
   const [k, oiNow, oiH, dp] = await Promise.all([
@@ -790,6 +857,7 @@ async function confirmMove(sym, dir, early) {
   const step = mid * 0.001;
   return {E: price, atr: avg(tr), bid: bigWall(dp.bids, step), ask: bigWall(dp.asks, step), volX, oiCh, moved, early};
 }
+//</rules>
 
 function fireAlert(sym, dir, r, test) {
   if (alerts.has(sym) || alerts.size >= AL.MAX) return;
@@ -804,7 +872,7 @@ function fireAlert(sym, dir, r, test) {
   }
   const now = Date.now();
   alerts.set(sym, {dir, E, TP, SL, until: now + (test ? 15e3 : AL.LIFE), test, early: !!r.early, moved: r.moved || 0});
-  if (!test) { cool[sym] = now + AL.COOL; addStat(sym, dir, E); }
+  if (!test) { cool[sym] = now + AL.COOL; if (!SRV) addStat(sym, dir, E); }
   let sl = slots.find(x => x.sym === sym);
   if (sl) showAlertVis(sl);
   else {
@@ -908,8 +976,8 @@ let stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: []};
 try { const st = JSON.parse(localStorage.getItem('pr_stats') || 'null'); if (st && st.day === stats.day) stats = st; } catch (e) {}
 function saveStats() { try { localStorage.setItem('pr_stats', JSON.stringify(stats)); } catch (e) {} renderStats(); }
 function renderStats() {
-  const done = stats.win + stats.lose + stats.flat;
-  $('ast').innerHTML = `Calls आज <b>${stats.n}</b>` + (done ? ` · सही <b>${stats.win}/${done}</b> (${Math.round(stats.win / done * 100)}%)` : '');
+  const st = SRV ? srv.stats : stats, done = st.win + st.lose + st.flat;
+  $('ast').innerHTML = `Calls आज <b>${st.n}</b>` + (done ? ` · सही <b>${st.win}/${done}</b> (${Math.round(st.win / done * 100)}%)` : '');
 }
 function addStat(sym, dir, E) {
   if (stats.day !== today()) stats = {day: today(), n: 0, win: 0, lose: 0, flat: 0, open: [], last: {}};
@@ -1040,7 +1108,8 @@ function start() {
   buildTiles();
   WS.connect(); WS.sub('!miniTicker@arr');
   PINS.forEach((ps, i) => { const b = slots[i]; b.pinned = true; b.el.classList.add('pin'); b.el.title = ps.replace(/USDT$/, '') + ' — fixed chart'; setSym(b, ps, false); });
-  cycle();
+  srvInit().then(cycle);
+  setInterval(srvPoll, 3000);
 }
 if (window.LightweightCharts) start();
 else { window.__lwReady = start; addEventListener('load', () => { if (window.LightweightCharts) start(); else showErr('Chart library लोड नहीं हुई। Internet चेक करके पेज फिर खोलें।'); }); }

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pump Radar Record</title>
+<style>
+body{margin:0;background:#0b0e13;color:#e6edf3;font:14px system-ui,sans-serif;padding:16px}
+h1{font-size:20px;margin:0 0 4px}p{color:#8b97a6;margin:4px 0 14px;max-width:75ch}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:7px 12px;text-align:right;border-bottom:1px solid #222a35;white-space:nowrap}th{color:#8b97a6;font-weight:600}
+th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}.u{color:#0ecb81}.d{color:#f6465d}.l{color:#f0b90b;font-weight:700}
+</style></head><body>
+<h1>Pump Radar Record</h1>
+<p id="sum">Loading…</p>
+<p>“पहले ही चला” = कॉल आने से पहले भाव 4 घंटे के low (pump) या high (dump) से कितना चल चुका था; 3% से ऊपर पीला। “सही” = 15 मिनट में कॉल की दिशा में 1% चला।</p>
+<div class="w"><table><thead><tr><th>समय (IST)</th><th>कॉइन</th><th>कॉल</th><th>Entry</th><th>पहले ही चला</th><th>नतीजा</th><th>60 मिनट में फ़ायदा</th><th>60 मिनट में उल्टा</th></tr></thead><tbody id="b"></tbody></table></div>
+<script>
+const RES = {win: ['सही', 'u'], lose: ['गलत', 'd'], flat: ['नहीं चला', '']};
+const pc = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+async function go() {
+  try {
+    const r = await fetch('api/calls', {cache: 'no-store'}); if (!r.ok) throw new Error(r.status);
+    const c = (await r.json()).calls, done = c.filter(x => x.res), win = done.filter(x => x.res === 'win').length, kn = c.filter(x => x.before != null), late = kn.filter(x => x.before > 3).length;
+    document.getElementById('sum').textContent = c.length ? `कुल ${c.length} कॉल` + (done.length ? ` · सही ${win}/${done.length} (${Math.round(win / done.length * 100)}%)` : '') + ` · 3% चलने के बाद आई: ${late}` : 'अभी कोई कॉल नहीं आई। Record यहाँ अपने आप भरता रहेगा।';
+    const b = document.getElementById('b'); b.textContent = '';
+    for (const x of c) {
+      const [t, k] = RES[x.res] || ['चल रहा है', ''], tr = b.insertRow();
+      [[new Date(x.t).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false})], [x.sym.replace(/USDT$/, '')], [x.tag, x.dir === 'up' ? 'u' : 'd'], [String(+x.E.toPrecision(6))],
+        [x.before == null ? '—' : x.before.toFixed(1) + '%', x.before > 3 ? 'l' : ''], [t, k], [pc(x.best), 'u'], [pc(x.worst), 'd']].forEach(([v, cl]) => { const d = tr.insertCell(); d.textContent = v; if (cl) d.className = cl; });
+    }
+  } catch (e) { document.getElementById('sum').textContent = 'Server से data नहीं आया (' + e.message + ')'; }
+}
+go(); setInterval(go, 15000);
+</script></body></html>
