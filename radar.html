@@ -154,7 +154,7 @@ button{font:inherit;cursor:pointer}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"
-  onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';s.onload=function(){window.__lwReady&&window.__lwReady()};document.head.appendChild(s)"></script>
+  onerror="var s=document.createElement('script');s.onerror=function(){var l=document.createElement('script');l.src='lightweight-charts.js';l.onload=s.onload;document.head.appendChild(l)};s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js';s.onload=function(){window.__lwReady&&window.__lwReady()};document.head.appendChild(s)"></script>
 <script>
 {
 //<rules> shared with server.js (same formula runs on the server)
@@ -190,7 +190,20 @@ function prec(p) { if (!p) return 4; if (p >= 1000) return 2; if (p >= 1) return
 const fmt = (v, p) => Number(v).toFixed(p);
 const pc = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
 function showErr(t) { const e = $('err'); e.textContent = t; e.style.display = t ? 'block' : 'none'; }
-async function j(path) { const r = await fetch(API + path); if (!r.ok) throw new Error(r.status + ' ' + path); return r.json(); }
+let viaSrv = false;          // Binance does not answer this browser -> take candles and order book from our server
+async function j(path) {
+  if (SRV && !viaSrv) {
+    try {
+      const r = await fetch(API + path, {signal: AbortSignal.timeout(6000)});
+      if (r.ok) return await r.json();
+      if (![403, 418, 429, 451].includes(r.status)) throw Object.assign(new Error(r.status + ' ' + path), {final: true});
+    } catch (e) { if (e.final) throw e; }
+    viaSrv = true;
+  }
+  const r = await fetch((viaSrv ? 'api/b' : API) + path);
+  if (!r.ok) throw new Error(r.status + ' ' + path);
+  return r.json();
+}
 async function pool(items, n, fn) {
   const out = new Array(items.length); let i = 0;
   await Promise.all(Array.from({length: n}, async () => {
@@ -342,6 +355,27 @@ function srvEntries() {
   for (const [s, g] of glow) if (!entries[s] || (entries[s].dir === 'L') !== (g.dir === 'up')) glow.delete(s);
   slots.forEach(showGlow);
 }
+/* live prices from our server while Binance's own live stream is not reaching this browser */
+let wsLast = 0, relay = false, relayBusy = false;
+const TF_SEC = {'1m': 60, '3m': 180, '5m': 300, '15m': 900, '1h': 3600, '1d': 86400};
+async function relayTick() {
+  if (!SRV || relayBusy || document.hidden) return;
+  if (Date.now() - wsLast < 6000) { relay = false; return; }
+  relayBusy = true;
+  try {
+    const r = await fetch('api/prices', {cache: 'no-store'}); if (!r.ok) throw new Error(r.status);
+    const arr = await r.json(); if (!arr.length) throw new Error('empty');
+    relay = true; wsState(true); onArr(arr);
+    const px = {}; for (const x of arr) px[x.s] = +x.c;
+    for (const sl of slots) {
+      const c = px[sl.sym], b = sl.bar; if (!c || !b || sl.busy) continue;
+      const n = TF_SEC[sl.tf], t = Math.floor(Date.now() / 1000 / n) * n, same = t + IST <= b.time;
+      onK(sl, same ? {t: (b.time - IST) * 1000, o: b.open, h: Math.max(b.high, c), l: Math.min(b.low, c), c, v: sl.barV} : {t: t * 1000, o: c, h: c, l: c, c, v: 0}, true);
+    }
+  } catch (e) { relay = false; wsState(false); }
+  relayBusy = false;
+}
+
 /* every 3 s: new calls ring at once, a new server scan redraws the page */
 async function srvPoll() {
   if (!SRV || first || busy) return;
@@ -420,7 +454,7 @@ const WS = {
     const s = new WebSocket(WS_URLS[this.urlI % WS_URLS.length]);
     this.sock = s;
     s.onopen = () => { this.ok = true; wsState(true); this.qs.clear(); this.qu.clear(); const all = [...this.refs.keys()]; for (let i = 0; i < all.length; i += 200) this.raw('SUBSCRIBE', all.slice(i, i + 200)); };
-    s.onmessage = e => { const m = JSON.parse(e.data); if (Array.isArray(m)) { this.got = true; onArr(m); } else if (m.e) { this.got = true; route(m); } };
+    s.onmessage = e => { const m = JSON.parse(e.data); if (Array.isArray(m) || m.e) wsLast = Date.now(); if (Array.isArray(m)) { this.got = true; onArr(m); } else if (m.e) { this.got = true; route(m); } };
     s.onclose = () => { this.ok = false; wsState(false); if (!this.got) this.urlI++; setTimeout(() => this.connect(), 2000); };
     s.onerror = () => s.close();
   },
@@ -436,7 +470,7 @@ const WS = {
   sub(st) { const n = this.refs.get(st) || 0; this.refs.set(st, n + 1); if (!n) { this.qu.delete(st); this.qs.add(st); this.later(); } },
   unsub(st) { const n = this.refs.get(st) || 0; if (!n) return; if (n === 1) { this.refs.delete(st); this.qs.delete(st); this.qu.add(st); this.later(); } else this.refs.set(st, n - 1); }
 };
-function wsState(on) { $('wsd').classList.toggle('on', on); $('wst').textContent = on ? 'Live' : 'Reconnecting…'; }
+function wsState(on) { on = on || relay; $('wsd').classList.toggle('on', on); $('wst').textContent = on ? 'Live' : 'Reconnecting…'; }
 const kStream = sl => `${sl.sym.toLowerCase()}@kline_${sl.tf}`;
 const tStream = sym => `${sym.toLowerCase()}@miniTicker`;
 function route(m) {
@@ -505,6 +539,7 @@ async function load(sl) {
     sl.p = prec(bars.length ? bars[bars.length - 1].close : 0);
     sl.candle.applyOptions({priceFormat: {type: 'price', precision: sl.p, minMove: 1 / 10 ** sl.p}});
     sl.candle.setData(bars); sl.vol.setData(vols); sl.ema.setData(ema);
+    sl.bar = bars[bars.length - 1]; sl.barV = vols.length ? vols[vols.length - 1].value : 0;
     sl.lastT = bars.length ? bars[bars.length - 1].time : 0;
     sl.emaLast = ema.length ? ema[ema.length - 1].value : 0;
     sl.emaPrev = ema.length > 1 ? ema[ema.length - 2].value : sl.emaLast;
@@ -525,6 +560,7 @@ function onK(sl, k, fromRest) {
   if (t > sl.lastT) { sl.emaPrev = sl.emaLast; sl.lastT = t; }
   sl.emaLast = c * A + sl.emaPrev * (1 - A);
   sl.pending = {bar: {time: t, open: +k.o, high: +k.h, low: +k.l, close: c}, vol: {time: t, value: +k.v, color: c >= +k.o ? UPV : DNV}, ema: {time: t, value: sl.emaLast}};
+  sl.bar = sl.pending.bar; sl.barV = sl.pending.vol.value;
   if (!fromRest) sl.lastWs = Date.now();
   schedule();
 }
@@ -584,7 +620,7 @@ function setSym(sl, sym, flash) {
   if (sl.sym) { WS.unsub(kStream(sl)); WS.unsub(tStream(sl.sym)); }
   if (sl.buyL) { sl.candle.removePriceLine(sl.buyL); sl.buyL = null; }
   if (sl.sellL) { sl.candle.removePriceLine(sl.sellL); sl.sellL = null; }
-  sl.sym = sym; sl.lastT = 0; sl.lastWs = 0;
+  sl.sym = sym; sl.bar = null; sl.lastT = 0; sl.lastWs = 0;
   if (!sl.chart) mkChart(sl);
   renderSlot(sl);
   showGlow(sl); showAlertVis(sl);          // at once, not only after the candles have loaded
@@ -610,7 +646,7 @@ function bigWall(side, step) {
 }
 //</rules>
 async function fetchWall(sym) {
-  const d = await j(`/fapi/v1/depth?symbol=${sym}&limit=500`);
+  const d = await j(`/fapi/v1/depth?symbol=${sym}&limit=${viaSrv ? 100 : 500}`);
   if (!d.bids.length || !d.asks.length) return;
   const mid = (+d.bids[0][0] + +d.asks[0][0]) / 2, step = mid * 0.001;
   wallsBy[sym] = {bid: bigWall(d.bids, step), ask: bigWall(d.asks, step), t: Date.now()};
@@ -627,8 +663,9 @@ async function fetchWall(sym) {
   }
   if (hotSyms.includes(sym)) { hotDirty = true; schedule(); }
 }
-let wallI = 0;
+let wallI = 0, wallN = 0;
 setInterval(() => {
+  if (viaSrv && wallN++ % 4) return;          // slower through the server
   const list = [...new Set([...slots.map(s => s.sym), ...hotSyms].filter(Boolean))];
   if (!list.length) return;
   fetchWall(list[wallI++ % list.length]).catch(() => {});
@@ -736,6 +773,7 @@ setInterval(async () => {
       const sym = sl.sym, tf = sl.tf;
       const k = await j(`/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=2`);
       if (sl.sym !== sym || sl.tf !== tf) continue;
+      sl.lastWs = now;
       k.forEach(x => onK(sl, {t: x[0], o: x[1], h: x[2], l: x[3], c: x[4], v: x[5]}, true));
     } catch (e) {}
   }
@@ -1107,9 +1145,11 @@ function start() {
   if (window.__started) return; window.__started = true;
   buildTiles();
   WS.connect(); WS.sub('!miniTicker@arr');
+  srvInit().then(() => {
   PINS.forEach((ps, i) => { const b = slots[i]; b.pinned = true; b.el.classList.add('pin'); b.el.title = ps.replace(/USDT$/, '') + ' — fixed chart'; setSym(b, ps, false); });
-  srvInit().then(cycle);
-  setInterval(srvPoll, 3000);
+  cycle();
+  });
+  setInterval(srvPoll, 3000); setInterval(relayTick, 1000);
 }
 if (window.LightweightCharts) start();
 else { window.__lwReady = start; addEventListener('load', () => { if (window.LightweightCharts) start(); else showErr('Chart library लोड नहीं हुई। Internet चेक करके पेज फिर खोलें।'); }); }

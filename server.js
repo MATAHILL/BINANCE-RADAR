@@ -124,7 +124,7 @@ function onArr(arr) {
   const now = Date.now(), liquid = R.liq();
   for (const [s, until] of active) if (now >= until) active.delete(s);
   for (const x of arr) {
-    price[x.s] = {c: +x.c, t: now};
+    price[x.s] = {c: +x.c, o: +x.o, q: +x.q, t: now};
     if (!liquid.has(x.s)) { delete hist[x.s]; continue; }
     const h = hist[x.s] || (hist[x.s] = []);
     h.push([now, +x.c, +x.q]);
@@ -154,8 +154,32 @@ function connect() {
 }
 setInterval(() => { if (sock && Date.now() - wsAt > 30000) sock.retry(); }, 5000);
 
+/* ---------- candles / order book for browsers that cannot reach Binance ----------
+   Only coins of the radar, only fixed sizes, cached, and at most 300 weight a minute,
+   so nobody can use up TITAN's Binance limit through this page. */
+const IV = new Set(['1m', '3m', '5m', '15m', '1h', '1d']), cache = new Map();
+let spend = 0;
+setInterval(() => { spend = 0; }, 60000);
+setInterval(() => { const n = Date.now(); for (const [k, v] of cache) if (n - v.t > 60000) cache.delete(k); }, 30000);
+function relay(u) {
+  const q = u.searchParams, s = q.get('symbol'), lim = q.get('limit');
+  let p, cost, ttl;
+  if (!R.liq().has(s)) return null;
+  if (u.pathname === '/api/b/fapi/v1/klines' && IV.has(q.get('interval')) && (lim === '300' || lim === '2')) {
+    p = `/fapi/v1/klines?symbol=${s}&interval=${q.get('interval')}&limit=${lim}`; cost = lim === '2' ? 1 : 2; ttl = lim === '2' ? 3000 : 5000;
+  } else if (u.pathname === '/api/b/fapi/v1/depth' && lim === '100') { p = `/fapi/v1/depth?symbol=${s}&limit=100`; cost = 5; ttl = 10000; }
+  else return null;
+  const c = cache.get(p);
+  if (c && Date.now() - c.t < ttl) return c.d;
+  if (spend + cost > 300) return Promise.reject(new Error('busy'));
+  spend += cost;
+  const d = R.j(p).then(x => JSON.stringify(x));
+  cache.set(p, {t: Date.now(), d}); d.catch(() => cache.delete(p));
+  return d;
+}
+
 /* ---------- web ---------- */
-const TYPES = {'index.html': 'text/html', 'radar.html': 'text/html', 'calls.html': 'text/html'};
+const TYPES = {'index.html': 'text/html', 'radar.html': 'text/html', 'calls.html': 'text/html', 'lightweight-charts.js': 'text/javascript'};
 http.createServer((q, a) => {
   const u = q.url.split('?')[0];
   const send = (code, type, body) => { a.writeHead(code, {'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}); a.end(body); };
@@ -165,6 +189,15 @@ http.createServer((q, a) => {
     return send(200, 'application/json', JSON.stringify({ranked: S.ranked, pinInfo: R.pins(), liquid: [...R.liq()], entries: S.entries, scanAt: S.scanAt, nextAt: S.nextAt, err: S.err, lastId, calls: calls.slice(-60).filter(c => c.t > t), stats: stats()}));
   }
   if (u === '/api/calls') return send(200, 'application/json', JSON.stringify({since: calls.length ? calls[0].t : null, calls: calls.slice(-1000).reverse().map(({r, ...c}) => c)}));
+  if (u === '/api/prices') {
+    const now = Date.now(), out = [];
+    for (const s of R.liq()) { const p = price[s]; if (p && now - p.t < 10000) out.push({s, c: p.c, o: p.o, q: p.q}); }
+    return send(200, 'application/json', JSON.stringify(out));
+  }
+  if (u.startsWith('/api/b/')) {
+    const d = relay(new URL(q.url, 'http://x'));
+    return d ? d.then(x => send(200, 'application/json', x), () => send(503, 'text/plain', 'try again')) : send(404, 'text/plain', 'not found');
+  }
   if (u === '/health') {
     const ws = Date.now() - wsAt < 30000, scan = Date.now() - S.scanAt < 400e3;
     return send(ws && scan ? 200 : 503, 'application/json', JSON.stringify({ok: ws && scan, livePrices: ws, scan, coins: S.ranked.length, weight, err: S.err, calls: calls.length}));
